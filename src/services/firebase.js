@@ -20,8 +20,11 @@ import {
   signInWithEmailAndPassword,
   signInWithPopup,
   createUserWithEmailAndPassword,
+  signInAnonymously,
   signOut,
 } from 'firebase/auth';
+import { getFunctions, httpsCallable } from 'firebase/functions';
+import { initializeAppCheck, ReCaptchaEnterpriseProvider } from 'firebase/app-check';
 import { getAI, getGenerativeModel, GoogleAIBackend } from 'firebase/ai';
 import { getDownloadURL, getStorage, ref, uploadBytes } from 'firebase/storage';
 
@@ -35,10 +38,29 @@ const firebaseConfig = {
 };
 
 const app = initializeApp(firebaseConfig);
+// App Check must start before any other Firebase call; the callables reject requests without it.
+if (import.meta.env.VITE_RECAPTCHA_SITE_KEY) {
+  if (import.meta.env.DEV) self.FIREBASE_APPCHECK_DEBUG_TOKEN = true;
+  initializeAppCheck(app, {
+    provider: new ReCaptchaEnterpriseProvider(import.meta.env.VITE_RECAPTCHA_SITE_KEY),
+    isTokenAutoRefreshEnabled: true,
+  });
+}
 const auth = getAuth(app);
 const db = getFirestore(app);
 const storage = getStorage(app);
 const googleProvider = new GoogleAuthProvider();
+const functions = getFunctions(app, 'southamerica-east1');
+
+async function callFn(name, data) {
+  const result = await httpsCallable(functions, name, { timeout: 120000 })(data);
+  return result.data;
+}
+
+// Street sightings need a session but no identity; a signed-in user keeps their own session.
+async function ensureAnonymousUser() {
+  return auth.currentUser ?? (await signInAnonymously(auth)).user;
+}
 const ai = getAI(app, { backend: new GoogleAIBackend() });
 const petVisionModel = getGenerativeModel(ai, {
   model: 'gemini-3.7-flash',
@@ -67,6 +89,8 @@ Não invente o nome do animal. Use name vazio quando não for possível saber. E
 
 export {
   auth,
+  callFn,
+  ensureAnonymousUser,
   analyzePetImage,
   addDoc,
   collection,

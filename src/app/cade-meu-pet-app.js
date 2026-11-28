@@ -1,5 +1,6 @@
 import { html, LitElement } from 'lit';
 import logoUrl from '../assets/conectai_pet_branco.png';
+import adoptionExampleUrl from '../assets/model_arte.webp';
 import {
   auth,
   collection,
@@ -10,16 +11,13 @@ import {
   query,
   signOut,
 } from '../services/firebase.js';
-import { withAdoption } from '../features/adoption/adoption-feature.js';
+import { adoptionCharacteristics, genderedCharacteristic, withAdoption } from '../features/adoption/adoption-feature.js';
 import { withAuth } from '../features/auth/auth-feature.js';
-import { withMatching } from '../features/matching/matching-feature.js';
+import { withLostFound } from '../features/lost-found/lost-found-feature.js';
 import { withPets } from '../features/pets/pets-feature.js';
 
-class CadeMeuPetApp extends withMatching(withAuth(withPets(withAdoption(LitElement)))) {
+class CadeMeuPetApp extends withLostFound(withAuth(withPets(withAdoption(LitElement)))) {
   static properties = {
-    previewUrl: { type: String },
-    isAnalyzing: { type: Boolean },
-    analysisResult: { type: String },
     currentUser: { state: true },
     authMode: { state: true },
     authError: { state: true },
@@ -29,12 +27,8 @@ class CadeMeuPetApp extends withMatching(withAuth(withPets(withAdoption(LitEleme
     petLoading: { state: true },
     petDraft: { state: true },
     petAnalyzing: { state: true },
-    isSearchingMatches: { state: true },
-    matchSearchMessage: { state: true },
-    flowMode: { state: true },
-    matches: { state: true },
-    petFormMode: { state: true },
     currentPage: { state: true },
+    mobileMenuOpen: { state: true },
     adoptionPhotos: { state: true },
     adoptionDraft: { state: true },
     adoptionCities: { state: true },
@@ -54,9 +48,6 @@ class CadeMeuPetApp extends withMatching(withAuth(withPets(withAdoption(LitEleme
     this._adoptionSessionId = '';
     this._adoptionSessionReady = false;
     this._adoptionMediaSaveQueue = Promise.resolve();
-    this.previewUrl = '';
-    this.isAnalyzing = false;
-    this.analysisResult = '';
     this.currentUser = null;
     this.authMode = 'login';
     this.authError = '';
@@ -65,13 +56,9 @@ class CadeMeuPetApp extends withMatching(withAuth(withPets(withAdoption(LitEleme
     this.petError = '';
     this.petLoading = false;
     this.petAnalyzing = false;
-    this.isSearchingMatches = false;
-    this.matchSearchMessage = '';
-    this.flowMode = 'lost';
-    this.matches = [];
-    this.petFormMode = 'profile';
     this.petDraft = this.emptyPetDraft();
     this.currentPage = this.pageFromHash();
+    this.mobileMenuOpen = false;
     this.adoptionPhotos = [];
     this.adoptionDraft = this.emptyAdoptionDraft();
     this.adoptionCities = [];
@@ -90,16 +77,19 @@ class CadeMeuPetApp extends withMatching(withAuth(withPets(withAdoption(LitEleme
     });
     window.addEventListener('hashchange', () => {
       this.currentPage = this.pageFromHash();
-      if (this.currentPage === 'adoption-list') this.loadAdoptionListings();
+      this.mobileMenuOpen = false;
+      this.loadPageData();
     });
-    if (this.currentPage === 'adoption-list') this.loadAdoptionListings();
+    this.loadPageData();
     this.unsubscribePets = null;
     onAuthStateChanged(auth, (user) => {
-      this.currentUser = user;
+      // Anonymous sessions only send street sightings; for the rest of the app they are signed out.
+      this.currentUser = user && !user.isAnonymous ? user : null;
+      this.loadPageData();
       this.unsubscribePets?.();
       this.unsubscribePets = null;
       this.pets = [];
-      if (user) {
+      if (this.currentUser) {
         const petsQuery = query(
           collection(db, 'users', user.uid, 'pets'),
           orderBy('createdAt', 'desc'),
@@ -121,16 +111,31 @@ class CadeMeuPetApp extends withMatching(withAuth(withPets(withAdoption(LitEleme
   updated(changedProperties) {
     super.updated(changedProperties);
     this.persistAdoptionSession(changedProperties);
+    if (changedProperties.has('adoptionPhotos') || changedProperties.has('adoptionDraft') || changedProperties.has('currentPage')) {
+      void this.renderAdoptionPhotoPreview();
+    }
+  }
+
+  loadPageData() {
+    if (this.currentPage === 'adoption-list') void this.loadAdoptionListings();
+    if (this.currentPage === 'my-lost') void this.loadMyLostPets();
+    if (this.currentPage === 'my-matches') void this.loadMyMatches();
   }
 
   pageFromHash() {
-    if (location.hash === '#/divulgar-adocao') return 'adoption-form';
-    if (location.hash === '#/animais-adocao') return 'adoption-list';
-    return 'home';
+    const hash = location.hash.split('?')[0];
+    if (hash === '#/divulgar-adocao') return 'adoption-form';
+    if (hash === '#/animais-adocao') return 'adoption-list';
+    if (hash === '#/perdi-meu-animal') return 'lost-pet';
+    if (hash === '#/meus-procurados') return 'my-lost';
+    if (hash === '#/meus-matches') return 'my-matches';
+    return 'adoption-form';
   }
 
   navigate(page) {
-    location.hash = page === 'adoption-form' ? '/divulgar-adocao' : '/animais-adocao';
+    const hashes = { 'adoption-form': '', 'adoption-list': '/animais-adocao', 'lost-pet': '/perdi-meu-animal' };
+    this.mobileMenuOpen = false;
+    location.hash = hashes[page];
   }
 
   createRenderRoot() {
@@ -142,18 +147,28 @@ class CadeMeuPetApp extends withMatching(withAuth(withPets(withAdoption(LitEleme
     return html`
       <div class="shell">
         <header>
-          <button class="brand brand-home" type="button" aria-label="Ir para Perdidos, página inicial" @click=${() => { location.hash = ''; }}>
+          <button class="brand brand-home" type="button" aria-label="Ir para Criar arte para adoção, página inicial" @click=${() => this.navigate('adoption-form')}>
             <img class="brand-logo" src=${logoUrl} alt="ConectAi pet" />
           </button>
-          <nav>
+          <button
+            class="mobile-menu-toggle"
+            type="button"
+            aria-controls="primary-navigation"
+            aria-expanded=${this.mobileMenuOpen}
+            aria-label=${this.mobileMenuOpen ? 'Fechar menu' : 'Abrir menu'}
+            @click=${() => { this.mobileMenuOpen = !this.mobileMenuOpen; }}
+          >
+            <span></span><span></span><span></span>
+          </button>
+          <nav id="primary-navigation" class=${this.mobileMenuOpen ? 'mobile-menu-open' : ''}>
             <!-- <button class="nav-link" @click=${this.openPetForm}>Meus pets</button> -->
             <button class=${`nav-link ${this.currentPage === 'adoption-form' ? 'active' : ''}`} @click=${() => this.navigate('adoption-form')}>Criar arte para adoção</button>
             <span class="nav-span nav-coming-soon" aria-disabled="true">Para adoção</span>
-            <span class="nav-span nav-coming-soon" aria-disabled="true">Perdi meu animal</span>
+            <button class=${`nav-link ${this.currentPage === 'lost-pet' ? 'active' : ''}`} @click=${() => this.navigate('lost-pet')}>Perdi meu animal</button>
             <span class="nav-span nav-coming-soon" aria-disabled="true">Lares temporários</span>
             ${this.currentUser
-              ? html`<button class="nav-cta" @click=${() => signOut(auth)}>Sair</button>`
-              : html`<button class="nav-cta" @click=${() => this.openAuth('login')}>Entrar</button>`}
+              ? html`<button class="nav-cta" @click=${() => { this.mobileMenuOpen = false; signOut(auth); }}>Sair</button>`
+              : html`<button class="nav-cta" @click=${() => { this.mobileMenuOpen = false; this.openAuth('login'); }}>Entrar</button>`}
           </nav>
         </header>
 
@@ -181,8 +196,8 @@ class CadeMeuPetApp extends withMatching(withAuth(withPets(withAdoption(LitEleme
           <div class="auth-card">
             <button class="auth-close" type="button" @click=${this.closePetForm} aria-label="Fechar">×</button>
             <span class="eyebrow">MEUS PETS</span>
-            <h2>${this.petFormMode === 'lost' ? 'Cadastre o pet perdido' : 'Cadastre seu pet'}</h2>
-            <p>${this.petFormMode === 'lost' ? 'Adicione a foto do pet perdido. A IA fará uma sugestão e você poderá revisar tudo antes de publicar a busca.' : 'Envie uma foto e a IA preencherá uma sugestão. Revise tudo antes de salvar.'}</p>
+            <h2>Cadastre seu pet</h2>
+            <p>Envie uma foto e a IA preencherá uma sugestão. Revise tudo antes de salvar.</p>
             <form @submit=${this.handlePetSubmit}>
               <label class="pet-photo-field">Foto do pet
                 <input name="photo" type="file" accept="image/*" @change=${this.handlePetPhotoChange} />
@@ -202,46 +217,61 @@ class CadeMeuPetApp extends withMatching(withAuth(withPets(withAdoption(LitEleme
               <label>Cor e pelagem<input name="color" type="text" maxlength="100" .value=${this.petDraft.color} @input=${(event) => this.updatePetDraft('color', event)} required /></label>
               <label>Características especiais<textarea name="notes" maxlength="300" rows="3" .value=${this.petDraft.notes} @input=${(event) => this.updatePetDraft('notes', event)}></textarea></label>
               ${this.petError ? html`<p class="auth-error" role="alert">${this.petError}</p>` : ''}
-              <button class="primary auth-submit" type="submit" ?disabled=${this.petLoading || this.petAnalyzing}>${this.petLoading ? 'Salvando...' : this.petAnalyzing ? 'Aguardando análise...' : this.petFormMode === 'lost' ? 'Salvar e buscar matches' : 'Salvar pet'}</button>
+              <button class="primary auth-submit" type="submit" ?disabled=${this.petLoading || this.petAnalyzing}>${this.petLoading ? 'Salvando...' : this.petAnalyzing ? 'Aguardando análise...' : 'Salvar pet'}</button>
             </form>
           </div>
         </dialog>
 
         ${this.currentPage === 'adoption-form'
           ? html`<main class="adoption-page">
-              <button class="adoption-back" @click=${() => location.hash = ''}>← Voltar ao início</button>
+              <!-- <button class="adoption-back" @click=${() => location.hash = ''}>← Voltar ao início</button> -->
               <div class="adoption-heading">
+                <div class="adoption-heading-text">
                 <span class="eyebrow">ARTE PARA ADOÇÃO</span>
-                <h1>Faça a arte do pet para adoção ♡</h1>
-                <p>Descreva as características e divulgue até encontrar uma família responsável!</p>
+                <h1>Responda o formulário e crie sua arte para adoção</h1>
+                <p>Em poucos segundos sua arte estará pronta com as informações completas!</p>
+                </div>
+                <img class="adoption-example" src=${adoptionExampleUrl} width="600" height="1067" alt="Exemplo de arte para adoção: foto da cadela Maya com nome, características, vacinas e contato" />
                 <!-- <button class="secondary adoption-test-button" type="button" @click=${this.fillAdoptionTestData} ?disabled=${this.adoptionTestDataLoading || !this._adoptionSessionReady}>${this.adoptionTestDataLoading ? 'Carregando dados de teste...' : 'Preencher dados de teste'}</button> -->
               </div>
               <form class="adoption-form" ?inert=${!this._adoptionSessionReady} @submit=${async (event) => { event.preventDefault(); await this.generateAdoptionArt(); if (this.adoptionPreviewUrl && this.adoptionDraft.publish === 'yes') { try { await this.saveAdoptionListing(); } catch (error) { console.error(error); this.adoptionError = 'A arte foi gerada, mas não foi possível publicar no site.'; } } }}>
-                <section class="adoption-section"><h2>1. Adicione a foto do pet</h2><p>Quanto mais bonita a foto for, mais rápida será a adoação! (infelizmente isso faz muita diferença)</p>
+                <section class="adoption-section"><h2>1. Adicione a foto do pet</h2><p>Quanto mais bonita a foto for, mais rápida será a adoação!</p>
                   <div class="adoption-photo-grid">
-                    <div class="adoption-photo-slot">
-                      ${this.adoptionPhotos[0]
-                        ? html`<img src=${this.adoptionPhotos[0].url} alt="Prévia da foto do animalzinho" /><button type="button" @click=${() => this.removeAdoptionPhoto(0)}>Remover</button>`
-                        : html`<label>Clique aqui para adicionar a foto<input type="file" accept="image/jpeg,image/png,image/webp" @change=${this.handleAdoptionPhotos} /></label>`}
-                    </div>
+                    ${this.adoptionPhotos[0]
+                      ? html`<div class="adoption-photo-editor">
+                          <div class="adoption-photo-preview" role="img" tabindex="0" aria-label="Prévia da arte. Arraste a foto ou use as setas do teclado para posicioná-la."
+                            @pointerdown=${this.startAdoptionPhotoDrag} @pointermove=${this.moveAdoptionPhotoDrag} @pointerup=${this.endAdoptionPhotoDrag} @pointercancel=${this.endAdoptionPhotoDrag} @keydown=${this.nudgeAdoptionPhoto}>
+                            <canvas width="540" height="960"></canvas>
+                          </div>
+                          <div class="adoption-photo-controls">
+                            <p>Aumente e mova a foto na prévia para posicionar do seu jeito!</p>
+                            <label>Zoom<input type="range" min="1" max="3" step="0.01" .value=${String(this.adoptionDraft.photoZoom ?? 1)} @input=${(event) => this.updateAdoptionPhotoAdjustment({ photoZoom: Number(event.target.value) })} /></label>
+                            <div class="adoption-photo-buttons">
+                              <button type="button" class="secondary" @click=${() => this.updateAdoptionPhotoAdjustment(this.defaultAdoptionPhotoAdjustment())}>Centralizar</button>
+                              <button type="button" class="remove" @click=${() => this.removeAdoptionPhoto(0)}>Remover</button>
+                            </div>
+                          </div>
+                        </div>`
+                      : html`<div class="adoption-photo-slot"><label>Clique aqui para adicionar a foto<input type="file" accept="image/jpeg,image/png,image/webp" @change=${this.handleAdoptionPhotos} /></label></div>`}
                   </div>
                 </section>
                 <section class="adoption-section"><h2>2. Informações essenciais</h2>
                   <div class="adoption-grid"><label>Nome do animal *<input required maxlength="60" .value=${this.adoptionDraft.name} @input=${(event) => this.updateAdoptionField('name', event)} /></label>
                     <label>Espécie *<select required .value=${this.adoptionDraft.species} @change=${(event) => this.updateAdoptionField('species', event)}><option value="">Selecione</option><option>Cachorro</option><option>Gato</option><option>Outro</option></select></label>
                     <label>Sexo<select .value=${this.adoptionDraft.sex} @change=${(event) => this.updateAdoptionField('sex', event)}><option value="">Selecione</option><option>Macho</option><option>Fêmea</option></select></label>
-                    <label>Porte (tamanho)*<select required .value=${this.adoptionDraft.size} @change=${(event) => this.updateAdoptionField('size', event)}><option value="">Selecione</option><option>Mini</option><option>Pequeno</option><option>Médio</option><option>Grande</option></select></label>
+                    <label>Porte (apenas para cachorro)<select ?required=${this.adoptionDraft.species === 'Cachorro'} ?disabled=${this.adoptionDraft.species !== 'Cachorro'} .value=${this.adoptionDraft.size} @change=${(event) => this.updateAdoptionField('size', event)}><option value="">Selecione</option><option>Mini</option><option>Pequeno</option><option>Médio</option><option>Grande</option></select></label>
                     <div class="age-field"><label id="title-adption-age" for="adoption-age">Quantos anos o animal tem aproximadamente?</label><div class="age-input-row"><input id="adoption-age" type="text" inputmode="decimal" maxlength="5" pattern="[0-9]{1,2}(,[0-9]{1,2})?" placeholder="Ex.: 2" .value=${this.adoptionDraft.age} ?disabled=${this.adoptionDraft.ageUnknown} @input=${(event) => this.updateAdoptionField('age', event)} /><select aria-label="Unidade da idade" .value=${this.adoptionDraft.ageUnit} ?disabled=${this.adoptionDraft.ageUnknown} @change=${(event) => this.updateAdoptionField('ageUnit', event)}><option value="meses">Meses</option><option value="anos">Anos</option></select><label class="age-unknown"><input type="checkbox" .checked=${this.adoptionDraft.ageUnknown} @change=${this.toggleAgeUnknown} />Não sei</label></div></div>
                 </section>
                 <section class="adoption-section"><h2>3. Saúde e cuidados</h2><div class="adoption-health-grid">
                   <label>É castrado? *<select required .value=${this.adoptionDraft.isNeutered} @change=${(event) => this.updateAdoptionField('isNeutered', event)}><option value="">Selecione</option><option>Sim</option><option>Não</option><option>Não sei</option></select></label>
                   <div class="vaccination-field"><span class="vaccination-label">Tomou vacinas *</span><div class="vaccination-options">${vaccinationOptions.map((item) => html`<button type="button" class=${this.adoptionDraft.vaccinations.includes(item) ? 'selected' : ''} @click=${() => this.toggleVaccination(item)}>${item}</button>`)}</div>${this.adoptionDraft.vaccinations.includes('Outra') ? html`<label>Qual outra vacina?<input maxlength="100" placeholder="Informe a vacina" .value=${this.adoptionDraft.vaccinationOther} @input=${(event) => this.updateAdoptionField('vaccinationOther', event)} /></label>` : ''}</div>
+                  <div class="care-field" role="group" aria-label="Cuidados do pet"><span class="vaccination-label">O pet está:</span><div class="vaccination-options">${['Vermifugado', 'Desparasitado'].map((item) => html`<button type="button" aria-pressed=${this.adoptionDraft.careTreatments.includes(item)} class=${this.adoptionDraft.careTreatments.includes(item) ? 'selected' : ''} @click=${() => this.toggleCareTreatment(item)}>${item}</button>`)}</div></div>
+                  <div class="disease-field" role="group" aria-label="Doenças preexistentes"><span class="vaccination-label">Alguma doença preexistente? Caso não, ótimo, não precisa preencher :)</span><div class="vaccination-options">${this.adoptionDiseaseOptions().map((item) => { const selected = this.adoptionDraft.preExistingDiseases.includes(item); return html`<div class="disease-option"><button type="button" aria-pressed=${selected} class=${selected ? 'selected' : ''} @click=${() => this.togglePreExistingDisease(item)}>${item}</button>${selected && item !== 'Outra' ? html`<select required aria-label=${`Resultado do teste de ${item}`} .value=${this.adoptionDraft.diseaseResults[item] || ''} @change=${(event) => this.updateDiseaseResult(item, event.target.value)}><option value="">Resultado</option><option>Positivo</option><option>Negativo</option></select>` : ''}</div>`; })}</div>${this.adoptionDraft.preExistingDiseases.includes('Outra') ? html`<label>Qual doença?<input required maxlength="100" placeholder="Escreva o nome da doença" .value=${this.adoptionDraft.preExistingDiseaseOther} @input=${(event) => this.updateAdoptionField('preExistingDiseaseOther', event)} /></label>` : ''}</div>
                 </div></section>
                 <section class="adoption-section"><h2>4. Personalidade</h2><p>Selecione até 3 características e complete a descrição se necessário.</p>
-                  <div class="characteristics-grid">${['Carinhoso','Brincalhão','Dengoso','Calmo','Medroso','Dócil','Independente','Protetor','Sociável','Agitado','Desconfiado','Tranquilo','Bravo'].map((item) => html`<button type="button" class=${this.adoptionDraft.characteristics.includes(item) ? 'selected' : ''} ?disabled=${!this.adoptionDraft.characteristics.includes(item) && this.adoptionDraft.characteristics.length >= 3} @click=${() => this.toggleCharacteristic(item)}>${item}</button>`)}</div>
-                  <label>Descrição complementar<textarea rows="2" maxlength="50" .value=${this.adoptionDraft.description} @input=${(event) => this.updateAdoptionField('description', event)}></textarea><small>${this.adoptionDraft.description.length}/50 caracteres</small></label>
-                  <div class="adoption-grid"><label>Se dá bem com outros animais?<select .value=${this.adoptionDraft.getsAlongWithAnimals} @change=${(event) => this.updateAdoptionField('getsAlongWithAnimals', event)}><option value="">Selecione</option><option>Sim</option><option>Não</option><option>Não sei</option></select></label>
-                    <label>Se dá bem com crianças?<select .value=${this.adoptionDraft.getsAlongWithChildren} @change=${(event) => this.updateAdoptionField('getsAlongWithChildren', event)}><option value="">Selecione</option><option>Sim</option><option>Não</option><option>Não sei</option></select></label></div>
+                  <div class="characteristics-grid">${adoptionCharacteristics.map((item) => html`<button type="button" class=${this.adoptionDraft.characteristics.includes(item) ? 'selected' : ''} ?disabled=${!this.adoptionDraft.characteristics.includes(item) && this.adoptionDraft.characteristics.length >= 3} @click=${() => this.toggleCharacteristic(item)}>${genderedCharacteristic(item, this.adoptionDraft.sex)}</button>`)}</div>
+                  <label>Descrição complementar<textarea rows="2" maxlength="70" .value=${this.adoptionDraft.description} @input=${(event) => this.updateAdoptionField('description', event)}></textarea><small>${this.adoptionDraft.description.length}/70 caracteres</small></label>
+                  <div class="compatibility-field" role="group" aria-label="Com quem o animal se dá bem"><span class="vaccination-label">Se dá bem com:</span><div class="characteristics-grid">${['Cachorros', 'Gatos', 'Crianças'].map((item) => html`<button type="button" aria-pressed=${this.adoptionDraft.getsAlongWith.includes(item)} class=${this.adoptionDraft.getsAlongWith.includes(item) ? 'selected' : ''} @click=${() => this.toggleCompatibility(item)}>${item}</button>`)}</div></div>
                 </section>
                 <section class="adoption-section"><h2>5. Localização e contato</h2><div class="adoption-grid"><label>Nome do responsável* <span class="label-hint">(seu primeiro nome)</span><input required maxlength="15" autocomplete="given-name" .value=${this.adoptionDraft.responsibleName} @input=${(event) => this.updateAdoptionField('responsibleName', event)} /></label><label>Telefone *<input required type="tel" autocomplete="tel" maxlength="15" placeholder="(00) 00000-0000" inputmode="tel" .value=${this.adoptionDraft.phone} @input=${(event) => this.updateAdoptionField('phone', event)} /></label><label>Bairro *<input required maxlength="80" .value=${this.adoptionDraft.neighborhood} @input=${(event) => this.updateAdoptionField('neighborhood', event)} /></label>                <label>Estado *<input required list="adoption-states" autocomplete="address-level1" placeholder="Digite ou selecione o estado" .value=${this.adoptionStateSearch} @input=${this.updateAdoptionStateSearch} /><datalist id="adoption-states">${this.constructor.brazilStates.map(([, name]) => html`<option value=${name}></option>`)}</datalist></label><label>Cidade *<input required list="adoption-cities" autocomplete="address-level2" placeholder=${!this.adoptionDraft.state ? 'Selecione o estado primeiro' : this.adoptionCityLoading ? 'Carregando cidades...' : 'Digite ou selecione a cidade'} .value=${this.adoptionDraft.city} ?disabled=${!this.adoptionDraft.state || this.adoptionCityLoading || !!this.adoptionCityError} @input=${(event) => this.updateAdoptionField('city', event)} /><datalist id="adoption-cities">${this.adoptionCities.map((city) => html`<option value=${city.nome}></option>`)}</datalist>${this.adoptionCityError ? html`<small role="alert">${this.adoptionCityError}</small>` : ''}</label></div></section>
                 ${this.adoptionError ? html`<p class="adoption-error" role="alert">${this.adoptionError}</p>` : ''}
@@ -250,10 +280,12 @@ class CadeMeuPetApp extends withMatching(withAuth(withPets(withAdoption(LitEleme
                   <button class="adoption-restart" type="button" @click=${this.restartAdoptionForm} ?disabled=${this.adoptionLoading || this.adoptionTestDataLoading}>Recomeçar</button>
                 </div>
               </form>
-              ${this.adoptionPreviewUrl ? html`<section class="adoption-preview"><h2>Sua divulgação está pronta</h2><img src=${this.adoptionPreviewUrl} alt="Prévia da arte 1080 por 1912" /><p class="adoption-preview-message">Salve a imagem e compartilhe! Boa sorte ♡</p><div class="adoption-actions"><button class="primary" @click=${this.downloadAdoptionArt}>Baixar imagem</button><button class="secondary" @click=${this.shareAdoptionArt}>Compartilhe</button></div>${this.adoptionShareMessage ? html`<p class="adoption-share-status" role="status">${this.adoptionShareMessage}</p>` : ''}<button class="ghost-button adoption-new-art" type="button" @click=${this.restartAdoptionForm}>Criar nova arte</button></section>` : ''}
+              ${this.adoptionPreviewUrl ? html`<section class="adoption-preview"><h2>Sua divulgação está pronta</h2><img src=${this.adoptionPreviewUrl} alt="Prévia da arte 1080 por 1920" /><p class="adoption-preview-message">Salve a imagem e compartilhe! Boa sorte ♡</p><div class="adoption-actions"><button class="primary" @click=${this.downloadAdoptionArt}>Baixar imagem</button><button class="secondary" @click=${this.shareAdoptionArt}>Compartilhe</button></div>${this.adoptionShareMessage ? html`<p class="adoption-share-status" role="status">${this.adoptionShareMessage}</p>` : ''}<button class="ghost-button adoption-new-art" type="button" @click=${this.restartAdoptionForm}>Criar nova arte</button></section>` : ''}
             </main>`
+          : this.currentPage === 'my-lost' ? this.renderMyLostPage()
+          : this.currentPage === 'my-matches' ? this.renderMyMatchesPage()
           : this.currentPage === 'adoption-list'
-            ? html`<main class="adoption-list-page"><button class="adoption-back" @click=${() => location.hash = ''}>← Voltar ao início</button><div class="adoption-heading"><span class="eyebrow">ADOTAR</span><h1>Animais para adoção</h1><p>Conheça animais publicados, entre em contato!</p></div><div class="adoption-list-grid">${this.adoptionListings.length ? this.adoptionListings.map((animal) => html`<article class="adoption-animal-card"><img src=${animal.photo || logoUrl} alt=${animal.name} /><h2>${animal.name}</h2>${animal.sex ? html`<p>${animal.sex}</p>` : ''}${animal.size ? html`<p>Porte: ${animal.size}</p>` : ''}${animal.age ? html`<p>${animal.age}</p>` : ''}<p>${animal.characteristics?.join(' • ')}</p><p>${animal.neighborhood} • ${animal.city}</p>${animal.phone ? html`<p><a href=${`tel:${animal.phone.replace(/[^0-9+]/g, '')}`}>${animal.phone}</a></p>` : ''}</article>`) : html`<p class="empty-pets">Nenhum animal publicado disponível no momento.</p>`}</div></main>`
+            ? html`<main class="adoption-list-page"><button class="adoption-back" @click=${() => location.hash = ''}>← Voltar ao início</button><div class="adoption-heading"><span class="eyebrow">ADOTAR</span><h1>Animais para adoção</h1><p>Conheça animais publicados, entre em contato!</p></div><div class="adoption-list-grid">${this.adoptionListings.length ? this.adoptionListings.map((animal) => html`<article class="adoption-animal-card"><img src=${animal.photo || logoUrl} alt=${animal.name} /><h2>${animal.name}</h2>${animal.sex ? html`<p>${animal.sex}</p>` : ''}${animal.size ? html`<p>Porte: ${animal.size}</p>` : ''}${animal.age ? html`<p>${animal.age}</p>` : ''}${animal.preExistingDiseases?.some((disease) => disease !== 'Nenhuma') ? html`<p>Saúde: ${animal.preExistingDiseases.filter((disease) => disease !== 'Nenhuma').map((disease) => disease === 'Outra' && animal.preExistingDiseaseOther ? `${disease}: ${animal.preExistingDiseaseOther}` : disease).join(' • ')}</p>` : ''}${animal.getsAlongWith?.length ? html`<p>Se dá bem com: ${animal.getsAlongWith.join(', ').toLocaleLowerCase('pt-BR')}</p>` : ''}<p>${animal.characteristics?.map((item) => genderedCharacteristic(item, animal.sex)).join(' • ')}</p><p>${animal.neighborhood} • ${animal.city}</p>${animal.phone ? html`<p><a href=${`tel:${animal.phone.replace(/[^0-9+]/g, '')}`}>${animal.phone}</a></p>` : ''}</article>`) : html`<p class="empty-pets">Nenhum animal publicado disponível no momento.</p>`}</div></main>`
           : html`<section class="hero">
           <div>
             <div class="badge">TECNOLOGIA PARA O BEM</div>
@@ -261,8 +293,8 @@ class CadeMeuPetApp extends withMatching(withAuth(withPets(withAdoption(LitEleme
             <p>Conectamos características visuais, descrições e localização para identificar possíveis correspondências entre pets perdidos e encontrados.</p>
 
             <div class="actions">
-              <button class="primary" @click=${this.scrollToUpload}>Perdi meu pet</button>
-              <button class="secondary" @click=${this.scrollToUpload}>Encontrei um pet</button>
+              <button class="primary" @click=${() => this.startLostFlow('lost')}>Perdi meu pet</button>
+              <button class="secondary" @click=${() => this.startLostFlow('sighting')}>Vi um pet na rua</button>
             </div>
           </div>
 
@@ -334,114 +366,7 @@ class CadeMeuPetApp extends withMatching(withAuth(withPets(withAdoption(LitEleme
           </section>
         ` : ''}
 
-            <section id="upload" class="upload-section">
-          <div class="section-title">
-                <span class="eyebrow">COMECE UMA BUSCA</span>
-                <h2>O que aconteceu com o pet?</h2>
-                <p>Escolha uma opção. As duas entradas são conectadas: ocorrências de “Perdi” procuram somente na tabela de “Pets encontrados”.</p>
-          </div>
-              <div class="flow-choice" role="group" aria-label="Tipo de ocorrência">
-                <button class=${this.flowMode === 'lost' ? 'flow-choice-card active' : 'flow-choice-card'} @click=${this.openLostPetForm} type="button">
-                  <strong>Perdi meu pet</strong>
-                  <span>Enviar foto e buscar na rede de pets encontrados.</span>
-                </button>
-                <button class=${this.flowMode === 'found' ? 'flow-choice-card active' : 'flow-choice-card'} @click=${() => { this.flowMode = 'found'; }} type="button">
-                  <strong>Achei um pet</strong>
-                  <span>Enviar foto e publicar na tabela de pets encontrados.</span>
-                </button>
-              </div>
-
-          <div class="upload-grid">
-            <div class="upload-panel">
-              ${this.previewUrl
-                ? html`
-                    <div class="preview-wrap">
-                      <img src=${this.previewUrl} alt="Preview do pet enviado" />
-                      ${this.isAnalyzing ? html`<div class="scan-line"></div>` : ''}
-                      <div class="preview-badge">${this.isAnalyzing ? 'SCANNING IMAGE' : 'IMAGE READY'}</div>
-                    </div>
-                  `
-                : html`
-                    <label class="dropzone">
-                      <input type="file" accept="image/*" @change=${this.handleFileChange} />
-                      <div>
-                        <div class="upload-icon">⌁</div>
-                        <h3>Adicionar foto do pet</h3>
-                        <p>Clique para selecionar uma imagem</p>
-                      </div>
-                    </label>
-                  `}
-            </div>
-
-            <div class="analysis-panel">
-              <div class="analysis-header">
-                <small>GEMINI VISION ANALYSIS</small>
-                <span class="analysis-status">${this.isSearchingMatches ? 'BUSCANDO MATCHES' : this.previewUrl ? (this.isAnalyzing ? 'ANALISANDO' : 'CONCLUÍDO') : 'AGUARDANDO FOTO'}</span>
-              </div>
-
-              <h3>${this.isSearchingMatches ? 'Buscando possíveis matches...' : this.previewUrl ? (this.isAnalyzing ? 'Analisando características do pet...' : 'Foto pronta para buscar') : 'A análise começa quando uma foto é enviada'}</h3>
-
-              <div class="progress-track">
-                <div class="progress-bar" style="width: ${this.previewUrl ? (this.isAnalyzing ? '76%' : '100%') : '8%'}"></div>
-              </div>
-
-              ${this.analysisResult ? html`
-                <div class="analysis-result">
-                  <small style="color: var(--secondary);">RESULTADO DA ANÁLISE</small>
-                  <p>${this.analysisResult}</p>
-                </div>
-              ` : html`
-                <div class="signal-list">
-                  <div class="signal">
-                    <span>Cor/Pelagem</span>
-                    <span>${this.previewUrl ? (this.isAnalyzing ? 'analisando' : 'detectada') : 'pendente'}</span>
-                  </div>
-                  <div class="signal">
-                    <span>Raça/Porte</span>
-                    <span>${this.previewUrl ? (this.isAnalyzing ? 'analisando' : 'identificada') : 'pendente'}</span>
-                  </div>
-                  <div class="signal">
-                    <span>Características Únicas</span>
-                    <span>${this.previewUrl ? (this.isAnalyzing ? 'processando' : 'mapeadas') : 'pendente'}</span>
-                  </div>
-                </div>
-              `}
-
-              <div class="analysis-actions">
-                <button class="primary" @click=${this.searchMatches} ?disabled=${!this.previewUrl || this.isAnalyzing || this.isSearchingMatches}>${this.isSearchingMatches ? 'Processando...' : this.flowMode === 'lost' ? 'Buscar em pets encontrados' : 'Publicar pet encontrado'}</button>
-                <button class="ghost-button" @click=${this.resetUpload}>Trocar imagem</button>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <section id="matches" class="matches-section">
-          <div class="section-title">
-            <span class="eyebrow">BUSCA VISUAL</span>
-            <h2>Possíveis matches</h2>
-            <p>${this.matchSearchMessage || 'Os matches desta busca serão feitos exclusivamente contra a tabela de pets encontrados.'}</p>
-          </div>
-          ${this.matches.length ? html`
-            <div class="matches-grid">
-              ${this.matches.map((match) => html`
-                <article class="match-result-card match-list-card">
-                  <div class="match-result-content">
-                    <small>${match.score}% DE COMPATIBILIDADE</small>
-                    <h3>${match.name || 'Pet encontrado'}</h3>
-                    <p>${match.species}${match.breed ? ` · ${match.breed}` : ''}</p>
-                    <p>${match.color || 'Características em análise'}</p>
-                  </div>
-                </article>
-              `)}
-            </div>
-          ` : html`<div class="matches-empty">
-            <span class="matches-empty-icon">⌕</span>
-            <div>
-              <h3>${this.isSearchingMatches ? 'Comparando com pets encontrados...' : 'Nenhum match exibido ainda'}</h3>
-              <p>Somente publicações da tabela de pets encontrados entram nesta comparação.</p>
-            </div>
-          </div>`}
-        </section>
+        ${this.renderLostFound()}
 
         <section class="how-it-works">
           <div class="section-title">

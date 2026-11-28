@@ -5,8 +5,10 @@ rules_version = '2';
 // detailed animals remain private. listing owner controls updates and deletes.
 service cloud.firestore {
   match /databases/{database}/documents {
+    // Anonymous sessions exist only to send street sightings; they never count as signed in.
     function isSignedIn() {
-      return request.auth != null;
+      return request.auth != null
+        && request.auth.token.firebase.sign_in_provider != 'anonymous';
     }
 
     function isOwner(userId) {
@@ -113,35 +115,22 @@ service cloud.firestore {
         && resource.data.ownerId == request.auth.uid;
     }
 
-    match /foundPets/{reportId} {
-      allow read: if isSignedIn();
-      allow create: if isSignedIn()
-        && request.resource.data.reporterId == request.auth.uid
-        && request.resource.data.species is string
-        && request.resource.data.species in ['cachorro', 'gato', 'outro']
-        && request.resource.data.breed is string
-        && request.resource.data.breed.size() <= 60
-        && request.resource.data.color is string
-        && request.resource.data.color.size() <= 100
-        && request.resource.data.notes is string
-        && request.resource.data.notes.size() <= 300;
-      allow update, delete: if isSignedIn()
-        && resource.data.reporterId == request.auth.uid;
+    // Lost/found photo matching: only Cloud Functions write these collections.
+    match /lost_pets/{lostId} {
+      allow read: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow write: if false;
     }
 
-    match /lostReports/{reportId} {
-      allow create: if isSignedIn()
-        && request.resource.data.reporterId == request.auth.uid
-        && request.resource.data.species is string
-        && request.resource.data.species in ['cachorro', 'gato', 'outro']
-        && request.resource.data.breed is string
-        && request.resource.data.breed.size() <= 60
-        && request.resource.data.color is string
-        && request.resource.data.color.size() <= 100
-        && request.resource.data.notes is string
-        && request.resource.data.notes.size() <= 300;
-      allow read, update, delete: if isSignedIn()
-        && resource.data.reporterId == request.auth.uid;
+    match /found_pets/{foundId} {
+      allow read, write: if false;
+    }
+
+    match /matches/{matchId} {
+      // Written as a disjunction (not `in [..]`) so queries filtered by either owner field pass.
+      allow read: if isSignedIn()
+        && (resource.data.lostOwnerId == request.auth.uid
+          || resource.data.foundOwnerId == request.auth.uid);
+      allow write: if false;
     }
 
     match /{document=**} {

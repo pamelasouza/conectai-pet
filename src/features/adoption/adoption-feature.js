@@ -20,7 +20,44 @@ import {
 } from './adoption-session.js';
 
 const sessionIdKey = 'cademeupet:adoption-session-id';
+// Artwork coordinates match mascara.png (1080 × 1920). The photo shows through the
+// transparent arch (y 176–1431); the teal band below holds the texts and the cream
+// footer holds the contact line.
+const artworkWidth = 1080;
+const artworkHeight = 1920;
+const photoArea = { x: 0, y: 170, width: 1080, height: 1270 };
+// The name sits on the wave, overlapping the bottom of the photo; details fill the band below it.
+const artNameBaseline = 1452;
+// quoteWidth is narrower so the description, the lowest text, clears the heart at bottom left.
+const artTextArea = { top: 1478, bottom: 1838, width: 920, quoteWidth: 840 };
+const artFooterBaseline = 1886;
+const maxPhotoZoom = 3;
+const clamp = (value, min, max) => Math.min(max, Math.max(min, Number(value) || 0));
 const sessionDraftKey = 'cademeupet:adoption-draft';
+// Diseases with a positive/negative test, offered per species; "Outra" is always available.
+const testedDiseasesBySpecies = { Gato: ['FIV', 'FeLV'], Cachorro: ['Leishmaniose'] };
+const testedDiseases = Object.values(testedDiseasesBySpecies).flat();
+
+export const adoptionCharacteristics = ['Carinhoso', 'Brincalhão', 'Dengoso', 'Calmo', 'Medroso', 'Dócil', 'Independente', 'Protetor', 'Sociável', 'Agitado', 'Desconfiado', 'Tranquilo', 'Bravo', 'Forte', 'Ativo', 'Arisco'];
+
+const feminineCharacteristics = {
+  Carinhoso: 'Carinhosa', Brincalhão: 'Brincalhona', Dengoso: 'Dengosa', Calmo: 'Calma', Medroso: 'Medrosa',
+  Protetor: 'Protetora', Agitado: 'Agitada', Desconfiado: 'Desconfiada', Tranquilo: 'Tranquila', Bravo: 'Brava',
+  Ativo: 'Ativa', Arisco: 'Arisca', Castrado: 'Castrada', Desparasitado: 'Desparasitada', Vermifugado: 'Vermifugada',
+};
+
+// Characteristics are stored in the masculine form; 'Ativa' is the legacy stored value for 'Ativo'.
+export function genderedCharacteristic(characteristic, sex) {
+  const canonical = characteristic === 'Ativa' ? 'Ativo' : characteristic;
+  return sex === 'Fêmea' ? feminineCharacteristics[canonical] ?? canonical : canonical;
+}
+
+// Ages are stored as typed ("1", "2,5") with a plural unit; exactly one reads in the singular.
+function formatAge(age, unit) {
+  const isOne = Number(String(age).replace(',', '.')) === 1;
+  const singular = { anos: 'ano', meses: 'mês' };
+  return `${age} ${isOne ? singular[unit] ?? unit : unit}`;
+}
 
 function normalizeListingName(name) {
   return name.trim().normalize('NFD').replace(/\p{Diacritic}/gu, '').toLocaleLowerCase('pt-BR');
@@ -104,8 +141,18 @@ export const withAdoption = (Base) => class extends Base {
           ...this.emptyAdoptionDraft(),
           ...session.draft,
           publish: 'no',
+          size: session.draft.species === 'Cachorro' ? session.draft.size || '' : '',
+          careTreatments: Array.isArray(session.draft.careTreatments) ? session.draft.careTreatments : [],
           vaccinations: Array.isArray(session.draft.vaccinations) ? session.draft.vaccinations : [],
+          preExistingDiseases: Array.isArray(session.draft.preExistingDiseases) ? session.draft.preExistingDiseases : [],
+          diseaseResults: session.draft.diseaseResults && typeof session.draft.diseaseResults === 'object' ? session.draft.diseaseResults : {},
           characteristics: Array.isArray(session.draft.characteristics) ? session.draft.characteristics : [],
+          getsAlongWith: Array.isArray(session.draft.getsAlongWith)
+            ? session.draft.getsAlongWith
+            : [
+              ...(session.draft.getsAlongWithAnimals === 'Sim' ? ['Cachorros', 'Gatos'] : []),
+              ...(session.draft.getsAlongWithChildren === 'Sim' ? ['Crianças'] : []),
+            ],
         };
         this.adoptionStateSearch = typeof session.stateSearch === 'string' ? session.stateSearch : '';
         this.adoptionShareMessage = typeof session.shareMessage === 'string' ? session.shareMessage : '';
@@ -118,7 +165,6 @@ export const withAdoption = (Base) => class extends Base {
         });
         this.adoptionPhotos = [{ file, url: URL.createObjectURL(file) }];
       }
-      if (typeof media?.previewUrl === 'string') this.adoptionPreviewUrl = media.previewUrl;
 
       if (this.adoptionDraft.state) {
         const city = this.adoptionDraft.city;
@@ -153,19 +199,18 @@ export const withAdoption = (Base) => class extends Base {
       }
     }
 
-    if (changedProperties.has('adoptionPhotos') || changedProperties.has('adoptionPreviewUrl')) {
+    if (changedProperties.has('adoptionPhotos')) {
       const sessionId = this._adoptionSessionId;
       const photo = this.adoptionPhotos[0]?.file || null;
       const media = {
         photo,
         photoName: photo?.name || '',
         photoType: photo?.type || '',
-        previewUrl: this.adoptionPreviewUrl || '',
       };
       this._adoptionMediaSaveQueue = this._adoptionMediaSaveQueue
         .then(() => saveAdoptionSessionMedia(sessionId, media))
         .catch((error) => {
-          console.error('Não foi possível salvar a foto e a arte da adoção:', error);
+          console.error('Não foi possível salvar a foto da adoção:', error);
           this.adoptionError = 'Não foi possível salvar a foto nesta aba. Mantenha esta página aberta.';
         });
     }
@@ -194,16 +239,18 @@ export const withAdoption = (Base) => class extends Base {
 
   emptyAdoptionDraft() {
     return {
-      name: '', species: '', sex: '', size: '', age: '', ageUnknown: false, ageUnit: 'anos', isNeutered: '', vaccinations: [], vaccinationOther: '',
-      characteristics: [], description: '', getsAlongWithAnimals: '', getsAlongWithChildren: '',
-      neighborhood: '', state: '', city: '', responsibleName: '', phone: '', publish: 'no'
+      name: '', species: '', sex: '', size: '', age: '', ageUnknown: false, ageUnit: 'anos', isNeutered: '', careTreatments: [], vaccinations: [], vaccinationOther: '',
+      preExistingDiseases: [], preExistingDiseaseOther: '', diseaseResults: {},
+      characteristics: [], description: '', getsAlongWith: [],
+      neighborhood: '', state: '', city: '', responsibleName: '', phone: '', publish: 'no',
+      ...this.defaultAdoptionPhotoAdjustment(),
     };
   }
 
   updateAdoptionField(field, event) {
     let value = event.target.value;
     if (field === 'phone') value = this.maskPhone(value);
-    if (field === 'description') value = value.slice(0, 50);
+    if (field === 'description') value = value.slice(0, 70);
     if (field === 'age') {
       value = value.replace(/[^\d,]/g, '');
       const commaIndex = value.indexOf(',');
@@ -220,9 +267,14 @@ export const withAdoption = (Base) => class extends Base {
     if (field === 'responsibleName') value = value.slice(0, 15);
     const nextDraft = { ...this.adoptionDraft, [field]: value };
     if (field === 'species') {
+      if (value !== 'Cachorro') nextDraft.size = '';
       const availableVaccinations = this.adoptionVaccinationOptions(value);
       nextDraft.vaccinations = nextDraft.vaccinations.filter((item) => availableVaccinations.includes(item));
       if (!nextDraft.vaccinations.includes('Outra')) nextDraft.vaccinationOther = '';
+      const availableDiseases = this.adoptionDiseaseOptions(value);
+      nextDraft.preExistingDiseases = nextDraft.preExistingDiseases.filter((item) => availableDiseases.includes(item));
+      nextDraft.diseaseResults = Object.fromEntries(Object.entries(nextDraft.diseaseResults)
+        .filter(([item]) => availableDiseases.includes(item)));
     }
     this.adoptionDraft = nextDraft;
   }
@@ -315,11 +367,10 @@ export const withAdoption = (Base) => class extends Base {
         age: '2,5',
         ageUnit: 'anos',
         isNeutered: 'Sim',
-        vaccinations: ['V8 ou V10 (cachorro)', 'Antirrábica (cachorro/gato)'],
+        vaccinations: ['V8/V10 (cachorro)', 'Antirrábica (cachorro/gato)'],
         characteristics: ['Carinhoso', 'Brincalhão', 'Calmo'],
         description: 'Muito companheiro e adora passear.',
-        getsAlongWithAnimals: 'Sim',
-        getsAlongWithChildren: 'Sim',
+        getsAlongWith: ['Cachorros', 'Crianças'],
         neighborhood: 'Centro',
         state: 'SP',
         city,
@@ -338,9 +389,13 @@ export const withAdoption = (Base) => class extends Base {
     }
   }
 
+  adoptionDiseaseOptions(species = this.adoptionDraft.species) {
+    return [...(testedDiseasesBySpecies[species] ?? []), 'Outra'];
+  }
+
   adoptionVaccinationOptions(species = this.adoptionDraft.species) {
     const all = [
-      'V8 ou V10 (cachorro)',
+      'V8/V10 (cachorro)',
       'Antirrábica (cachorro/gato)',
       'Tríplice felina (gato)',
       'Quádrupla felina (gato)',
@@ -394,6 +449,48 @@ export const withAdoption = (Base) => class extends Base {
     };
   }
 
+  togglePreExistingDisease(disease) {
+    const selected = this.adoptionDraft.preExistingDiseases.includes(disease);
+    let preExistingDiseases;
+    if (disease === 'Nenhuma') {
+      preExistingDiseases = selected ? [] : ['Nenhuma'];
+    } else {
+      preExistingDiseases = this.adoptionDraft.preExistingDiseases.filter((item) => item !== 'Nenhuma');
+      preExistingDiseases = selected
+        ? preExistingDiseases.filter((item) => item !== disease)
+        : [...preExistingDiseases, disease];
+    }
+    this.adoptionDraft = {
+      ...this.adoptionDraft,
+      preExistingDiseases,
+      preExistingDiseaseOther: preExistingDiseases.includes('Outra')
+        ? this.adoptionDraft.preExistingDiseaseOther
+        : '',
+      // Keep test results only for the diseases that are still selected.
+      diseaseResults: Object.fromEntries(Object.entries(this.adoptionDraft.diseaseResults)
+        .filter(([item]) => preExistingDiseases.includes(item))),
+    };
+  }
+
+  updateDiseaseResult(disease, result) {
+    this.adoptionDraft = { ...this.adoptionDraft, diseaseResults: { ...this.adoptionDraft.diseaseResults, [disease]: result } };
+    this.adoptionPreviewUrl = '';
+  }
+
+  toggleCareTreatment(item) {
+    const careTreatments = this.adoptionDraft.careTreatments.includes(item)
+      ? this.adoptionDraft.careTreatments.filter((value) => value !== item)
+      : [...this.adoptionDraft.careTreatments, item];
+    this.adoptionDraft = { ...this.adoptionDraft, careTreatments };
+  }
+
+  toggleCompatibility(item) {
+    const getsAlongWith = this.adoptionDraft.getsAlongWith.includes(item)
+      ? this.adoptionDraft.getsAlongWith.filter((value) => value !== item)
+      : [...this.adoptionDraft.getsAlongWith, item];
+    this.adoptionDraft = { ...this.adoptionDraft, getsAlongWith };
+  }
+
   toggleCharacteristic(characteristic) {
     const isSelected = this.adoptionDraft.characteristics.includes(characteristic);
     if (!isSelected && this.adoptionDraft.characteristics.length >= 3) {
@@ -416,6 +513,7 @@ export const withAdoption = (Base) => class extends Base {
     } else this.adoptionError = '';
     for (const photo of this.adoptionPhotos) if (photo.url) URL.revokeObjectURL(photo.url);
     this.adoptionPhotos = valid.slice(0, 1).map((file) => ({ file, url: URL.createObjectURL(file) }));
+    this.adoptionDraft = { ...this.adoptionDraft, ...this.defaultAdoptionPhotoAdjustment() };
     this.adoptionPreviewUrl = '';
   }
 
@@ -423,6 +521,7 @@ export const withAdoption = (Base) => class extends Base {
     const photo = this.adoptionPhotos[index];
     if (photo?.url) URL.revokeObjectURL(photo.url);
     this.adoptionPhotos = this.adoptionPhotos.filter((_, itemIndex) => itemIndex !== index);
+    this.adoptionDraft = { ...this.adoptionDraft, ...this.defaultAdoptionPhotoAdjustment() };
     this.adoptionPreviewUrl = '';
   }
 
@@ -455,6 +554,103 @@ export const withAdoption = (Base) => class extends Base {
     return new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.88));
   }
 
+  defaultAdoptionPhotoAdjustment() {
+    return { photoZoom: 1, photoOffsetX: 0, photoOffsetY: 0 };
+  }
+
+  // Source rectangle of the photo shown inside the art frame. Offsets range from -1 to 1
+  // across the part of the image that overflows the frame at the current zoom.
+  adoptionPhotoCrop(image) {
+    const zoom = clamp(this.adoptionDraft.photoZoom, 1, maxPhotoZoom);
+    const scale = Math.max(photoArea.width / image.width, photoArea.height / image.height) * zoom;
+    const width = photoArea.width / scale;
+    const height = photoArea.height / scale;
+    const maxX = (image.width - width) / 2;
+    const maxY = (image.height - height) / 2;
+    return {
+      scale, width, height, maxX, maxY,
+      x: maxX + clamp(this.adoptionDraft.photoOffsetX, -1, 1) * maxX,
+      y: maxY + clamp(this.adoptionDraft.photoOffsetY, -1, 1) * maxY,
+    };
+  }
+
+  // Draws background, adjusted photo and mask in artwork coordinates.
+  drawAdoptionArtBase(ctx, image, mask) {
+    ctx.fillStyle = '#fdf5e8';
+    ctx.fillRect(0, 0, artworkWidth, artworkHeight);
+    const crop = this.adoptionPhotoCrop(image);
+    ctx.drawImage(image, crop.x, crop.y, crop.width, crop.height, photoArea.x, photoArea.y, photoArea.width, photoArea.height);
+    ctx.drawImage(mask, 0, 0, artworkWidth, artworkHeight);
+  }
+
+  loadCachedImage(url) {
+    this._adoptionImageCache ??= new Map();
+    if (!this._adoptionImageCache.has(url)) {
+      const loading = this.loadImage(url);
+      loading.catch(() => this._adoptionImageCache.delete(url));
+      this._adoptionImageCache.set(url, loading);
+    }
+    return this._adoptionImageCache.get(url);
+  }
+
+  async renderAdoptionPhotoPreview() {
+    const canvas = this.querySelector('.adoption-photo-preview canvas');
+    const photoUrl = this.adoptionPhotos[0]?.url;
+    if (!canvas || !photoUrl) return;
+    const requestId = (this._adoptionPreviewRequestId = (this._adoptionPreviewRequestId || 0) + 1);
+    try {
+      const [image, mask] = await Promise.all([this.loadCachedImage(photoUrl), this.loadCachedImage(adoptionMaskUrl)]);
+      if (requestId !== this._adoptionPreviewRequestId) return;
+      this._adoptionPreviewImage = image;
+      const ctx = canvas.getContext('2d');
+      const artworkScale = canvas.width / artworkWidth;
+      ctx.setTransform(artworkScale, 0, 0, artworkScale, 0, 0);
+      this.drawAdoptionArtBase(ctx, image, mask);
+    } catch (error) {
+      console.error('Não foi possível montar a prévia da foto:', error);
+    }
+  }
+
+  updateAdoptionPhotoAdjustment(changes) {
+    this.adoptionDraft = { ...this.adoptionDraft, ...changes };
+    this.adoptionPreviewUrl = '';
+  }
+
+  startAdoptionPhotoDrag(event) {
+    if (!this._adoptionPreviewImage) return;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    this._adoptionPhotoDrag = { pointerId: event.pointerId, x: event.clientX, y: event.clientY };
+  }
+
+  moveAdoptionPhotoDrag(event) {
+    const drag = this._adoptionPhotoDrag;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    const crop = this.adoptionPhotoCrop(this._adoptionPreviewImage);
+    // Screen pixels → artwork units → source image pixels → offset fraction.
+    const artworkPerPixel = artworkWidth / event.currentTarget.getBoundingClientRect().width;
+    const toOffset = (delta, max) => (max > 0 ? (delta * artworkPerPixel) / crop.scale / max : 0);
+    this.updateAdoptionPhotoAdjustment({
+      photoOffsetX: clamp(this.adoptionDraft.photoOffsetX - toOffset(event.clientX - drag.x, crop.maxX), -1, 1),
+      photoOffsetY: clamp(this.adoptionDraft.photoOffsetY - toOffset(event.clientY - drag.y, crop.maxY), -1, 1),
+    });
+    drag.x = event.clientX;
+    drag.y = event.clientY;
+  }
+
+  endAdoptionPhotoDrag() {
+    this._adoptionPhotoDrag = null;
+  }
+
+  nudgeAdoptionPhoto(event) {
+    const steps = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
+    if (!steps) return;
+    event.preventDefault();
+    this.updateAdoptionPhotoAdjustment({
+      photoOffsetX: clamp(this.adoptionDraft.photoOffsetX - steps[0] * 0.05, -1, 1),
+      photoOffsetY: clamp(this.adoptionDraft.photoOffsetY - steps[1] * 0.05, -1, 1),
+    });
+  }
+
   loadImage(url) {
     return new Promise((resolve, reject) => {
       const image = new Image();
@@ -467,8 +663,8 @@ export const withAdoption = (Base) => class extends Base {
   async generateAdoptionArt() {
     const draft = this.adoptionDraft;
     this.adoptionPreviewUrl = '';
-    if (draft.description.length > 50) {
-      this.adoptionError = 'A descrição complementar pode ter no máximo 50 caracteres.';
+    if (draft.description.length > 70) {
+      this.adoptionError = 'A descrição complementar pode ter no máximo 70 caracteres.';
       return;
     }
     const nameValid = draft.name.trim();
@@ -477,8 +673,9 @@ export const withAdoption = (Base) => class extends Base {
     const locationValid = draft.neighborhood.trim() && draft.state && cityValid && draft.phone.trim();
     const speciesValid = draft.species;
     const characteristicsValid = draft.characteristics.length || draft.description.trim();
-    if (!nameValid || nameWordCount > 3 || !draft.responsibleName.trim() || !speciesValid || !draft.size || !locationValid || !characteristicsValid || !this.adoptionPhotos.length) {
-      this.adoptionError = 'Adicione uma foto e preencha nome (até 3 palavras), espécie, porte, responsável, telefone, bairro, estado, cidade e pelo menos uma característica ou descrição.';
+    const sizeValid = draft.species !== 'Cachorro' || !!draft.size;
+    if (!nameValid || nameWordCount > 3 || !draft.responsibleName.trim() || !speciesValid || !sizeValid || !locationValid || !characteristicsValid || !this.adoptionPhotos.length) {
+      this.adoptionError = 'Adicione uma foto e preencha nome (até 3 palavras), espécie, porte (obrigatório apenas para cachorro), responsável, telefone, bairro, estado, cidade e pelo menos uma característica ou descrição.';
       return;
     }
     if (!draft.isNeutered) {
@@ -501,140 +698,211 @@ export const withAdoption = (Base) => class extends Base {
     this.adoptionLoading = true;
     try {
       const canvas = document.createElement('canvas');
-      canvas.width = 1080;
-      canvas.height = 1912;
+      canvas.width = artworkWidth;
+      canvas.height = artworkHeight;
       const ctx = canvas.getContext('2d');
-      const artworkScale = canvas.width / 1695;
-      ctx.scale(artworkScale, artworkScale);
-      ctx.fillStyle = '#f5e5ce';
-      ctx.fillRect(0, 0, 1695, 3000);
-
-      const image = await this.loadImage(this.adoptionPhotos[0].url);
-      const photoX = 114, photoY = 260, photoW = 1469, photoH = 2082;
-      const photoScale = Math.max(photoW / image.width, photoH / image.height);
-      const sourceWidth = photoW / photoScale;
-      const sourceHeight = photoH / photoScale;
-      ctx.save();
-      ctx.drawImage(
-        image,
-        Math.max(0, (image.width - sourceWidth) / 2),
-        Math.max(0, (image.height - sourceHeight) / 2),
-        sourceWidth,
-        sourceHeight,
-        photoX,
-        photoY,
-        photoW,
-        photoH,
-      );
-      ctx.restore();
-      const mask = await this.loadImage(adoptionMaskUrl);
-      const maskExpansion = 6 / artworkScale;
-      ctx.drawImage(mask, -1 / artworkScale, 0, 1695 + maskExpansion, 3000 + maskExpansion);
-
-      const wrapText = (text, maxWidth, fontSize) => {
-        ctx.font = `500 ${fontSize}px "Gabarito", sans-serif`;
-        const lines = [];
-        let line = '';
-        for (const word of text.split(/\s+/).filter(Boolean)) {
-          const candidate = line ? `${line} ${word}` : word;
-          if (line && ctx.measureText(candidate).width > maxWidth) {
-            lines.push(line);
-            line = word;
-          } else {
-            line = candidate;
-          }
-        }
-        if (line) lines.push(line);
-        return lines;
-      };
-      const drawFitLine = (text, baseline, initialSize, minSize = 20) => {
-        let size = initialSize;
-        ctx.textAlign = 'center';
-        ctx.font = `600 ${size}px "Outfit", sans-serif`;
-        while (size > minSize && ctx.measureText(text).width > 1550) {
-          size -= 1;
-          ctx.font = `600 ${size}px "Outfit", sans-serif`;
-        }
-        ctx.fillText(text, 847, baseline, 1550);
-      };
+      const [image, mask] = await Promise.all([
+        this.loadCachedImage(this.adoptionPhotos[0].url),
+        this.loadCachedImage(adoptionMaskUrl),
+        document.fonts.load('400 100px "Sniglet"'),
+        document.fonts.load('500 40px "Gabarito"'),
+        document.fonts.load('700 40px "Gabarito"'),
+        document.fonts.load('600 30px "Outfit"'),
+      ]);
+      this.drawAdoptionArtBase(ctx, image, mask);
 
       const metadata = [
-        draft.ageUnknown ? 'Idade não informada' : draft.age.trim() ? `${draft.age.trim()} ${draft.ageUnit}` : '',
+        !draft.ageUnknown && draft.age.trim() ? formatAge(draft.age.trim(), draft.ageUnit) : '',
         draft.size ? `Porte ${draft.size.toLocaleLowerCase('pt-BR')}` : '',
         draft.sex,
-        draft.isNeutered === 'Sim' ? 'Castrado' : draft.isNeutered === 'Não' ? 'Não castrado' : '',
+        draft.isNeutered === 'Sim' ? genderedCharacteristic('Castrado', draft.sex) : '',
+        ...draft.careTreatments.map((item) => genderedCharacteristic(item, draft.sex)),
       ].filter(Boolean).join(' • ');
-      const health = draft.vaccinations.map((vaccination) => {
-        if (vaccination === 'Não tomou') return 'Não tomou vacinas';
+      const vaccines = draft.vaccinations.filter((vaccination) => !['Não tomou', 'Não sei'].includes(vaccination)).map((vaccination) => {
         if (vaccination === 'Outra' && draft.vaccinationOther.trim()) return draft.vaccinationOther.trim();
         return vaccination.replace(/\s*\([^)]*\)/g, '').trim();
       });
-      const vaccineInformation = health.length ? `Vacinas: ${health.join(' • ')}` : '';
-      const compatibilityText = (animals, children) => {
-        if (animals === 'Sim' && children === 'Sim') return 'Se dá bem com outros animais e crianças';
-        if (animals === 'Não' && children === 'Não') return 'Não se dá bem com outros animais nem com crianças';
-        if (animals === 'Sim' && children === 'Não') return 'Se dá bem com outros animais, mas não com crianças';
-        if (animals === 'Não' && children === 'Sim') return 'Não se dá bem com outros animais, mas sim com crianças';
-        if (animals === 'Sim') return 'Se dá bem com outros animais';
-        if (animals === 'Não') return 'Não se dá bem com outros animais';
-        if (children === 'Sim') return 'Se dá bem com crianças';
-        if (children === 'Não') return 'Não se dá bem com crianças';
-        return '';
+      // Tested diseases show their result ("FIV/FeLV negativo" when both match); others just their name.
+      const tested = testedDiseases.filter((disease) => draft.preExistingDiseases.includes(disease));
+      const resultOf = (disease) => (draft.diseaseResults[disease] || '').toLocaleLowerCase('pt-BR');
+      const testedText = tested.join() === 'FIV,FeLV' && resultOf('FIV') === resultOf('FeLV')
+        ? [`FIV/FeLV ${resultOf('FIV')}`.trim()]
+        : tested.map((disease) => `${disease} ${resultOf(disease)}`.trim());
+      const diseases = [
+        ...testedText,
+        ...draft.preExistingDiseases
+          .filter((disease) => disease !== 'Nenhuma' && !testedDiseases.includes(disease))
+          .map((disease) => (disease === 'Outra' && draft.preExistingDiseaseOther.trim()) || disease),
+      ];
+      const description = draft.description.trim();
+      // Details are laid out like a card: facts on the left, personality as a bulleted list
+      // on the right, and the free description centered underneath.
+      const facts = [
+        { text: metadata, strong: true },
+        { label: 'Vacinas:', text: vaccines.join(', ') },
+        { label: 'Se dá bem com:', text: draft.getsAlongWith.join(', ').toLocaleLowerCase('pt-BR') },
+        { text: diseases.join(' • ') },
+      ].filter((group) => group.text);
+      const traits = draft.characteristics.map((item) => genderedCharacteristic(item, draft.sex));
+      const quote = description ? `“${description}”` : '';
+
+      const detailFont = (bold, size) => `${bold ? 700 : 500} ${size}px "Gabarito", sans-serif`;
+      // Wraps a label + text paragraph into lines of styled words no wider than maxWidth.
+      const layoutGroup = ({ label = '', text, strong = false }, size, maxWidth) => {
+        const words = [
+          ...label.split(/\s+/).filter(Boolean).map((word) => ({ word, bold: true, accent: true })),
+          ...text.split(/\s+/).filter(Boolean).map((word) => ({ word, bold: strong, accent: false })),
+        ];
+        ctx.font = detailFont(false, size);
+        const space = ctx.measureText(' ').width;
+        const lines = [];
+        let line = [];
+        let width = 0;
+        for (const item of words) {
+          ctx.font = detailFont(item.bold, size);
+          const wordWidth = ctx.measureText(item.word).width;
+          const nextWidth = line.length ? width + space + wordWidth : wordWidth;
+          if (line.length && nextWidth > maxWidth) {
+            // Never leave a list separator dangling at the end or start of a line.
+            const separator = line.at(-1).word === '•' ? line.pop() : null;
+            if (separator) width -= separator.width + space;
+            lines.push({ words: line, width, space });
+            line = item.word === '•' ? [] : [{ ...item, width: wordWidth }];
+            width = line.length ? wordWidth : 0;
+          } else if (!line.length && item.word === '•') {
+            continue;
+          } else {
+            line.push({ ...item, width: wordWidth });
+            width = nextWidth;
+          }
+        }
+        if (line.length) lines.push({ words: line, width, space });
+        return lines;
       };
-      const compatibility = compatibilityText(draft.getsAlongWithAnimals, draft.getsAlongWithChildren);
-      const personalityInformation = draft.characteristics.length
-        ? draft.characteristics.join(' • ')
-        : '';
-      const descriptionInformation = draft.description.trim();
-      const detailsWidth = 1400;
-      const detailsHeight = 390;
-      await document.fonts.load('500 56px "Gabarito"');
-      await document.fonts.load('600 52px "Outfit"');
-      const detailsFontSize = 56;
-      const metadataLines = wrapText(metadata, detailsWidth, detailsFontSize);
-      const vaccineLines = wrapText(vaccineInformation, detailsWidth, detailsFontSize);
-      const compatibilityLines = wrapText(compatibility, detailsWidth, detailsFontSize);
-      const descriptionLines = wrapText(descriptionInformation, detailsWidth, detailsFontSize);
-      const contentGroups = [metadataLines, vaccineLines, compatibilityLines, personalityInformation ? [personalityInformation] : [], descriptionLines];
-      const totalLines = contentGroups.reduce((total, lines) => total + lines.length, 0);
-      const groupCount = contentGroups.filter((lines) => lines.length > 0).length;
-      const lineHeight = detailsFontSize * 1.05;
-      const groupSpacing = 8;
-      const contentHeight = totalLines * lineHeight + Math.max(0, groupCount - 1) * groupSpacing;
-      const overflow = Math.max(0, contentHeight - detailsHeight);
-      let nameFontSize = Math.max(110, 200 - Math.ceil(overflow * 0.4));
-      await document.fonts.load(`400 ${nameFontSize}px "Sniglet"`);
+
+      // Column 1 starts with the facts; column 2 starts with the bulleted traits. The last
+      // `moved` facts flow into column 2 (below the traits) so both columns end up balanced.
+      const buildLayout = (size, moved) => {
+        const lineHeight = Math.round(size * 1.22);
+        const factGap = Math.round(size * 0.2);
+        const sectionGap = Math.round(size * 0.75);
+        const bulletIndent = Math.round(size * 0.95);
+        ctx.font = detailFont(false, size);
+        const traitsWidth = traits.length ? bulletIndent + Math.max(...traits.map((item) => ctx.measureText(item).width)) : 0;
+        const leftFacts = facts.slice(0, facts.length - moved);
+        const rightFacts = facts.slice(facts.length - moved);
+        const twoColumns = leftFacts.length > 0 && (traits.length > 0 || rightFacts.length > 0);
+        const columnGap = twoColumns ? Math.round(size * 1.5) : 0;
+        // With facts on both sides the columns share the width; otherwise column 2 is just
+        // as wide as its longest trait.
+        const leftMaxWidth = moved ? (artTextArea.width - columnGap) / 2 : artTextArea.width - traitsWidth - columnGap;
+        const rightMaxWidth = moved ? (artTextArea.width - columnGap) / 2 : traitsWidth;
+        const leftLines = leftFacts.map((group) => layoutGroup(group, size, leftMaxWidth));
+        const rightLines = rightFacts.map((group) => layoutGroup(group, size, rightMaxWidth));
+        const columnWidth = (groups) => Math.max(0, ...groups.flat().map((line) => line.width));
+        const groupsHeight = (groups) => groups.reduce((total, lines) => total + lines.length * lineHeight, 0)
+          + Math.max(0, groups.length - 1) * factGap;
+        const leftWidth = columnWidth(leftLines);
+        const rightWidth = Math.max(traitsWidth, columnWidth(rightLines));
+        const leftHeight = groupsHeight(leftLines);
+        const rightHeight = traits.length * lineHeight
+          + (traits.length && rightLines.length ? factGap : 0) + groupsHeight(rightLines);
+        const columnsHeight = Math.max(leftHeight, rightHeight);
+        const quoteLines = quote ? layoutGroup({ text: quote }, size, artTextArea.quoteWidth) : [];
+        const quoteHeight = quoteLines.length * lineHeight;
+        const height = columnsHeight + (columnsHeight && quoteHeight ? sectionGap : 0) + quoteHeight;
+        return {
+          size, lineHeight, factGap, sectionGap, bulletIndent, columnGap, twoColumns,
+          leftLines, rightLines, leftWidth, rightWidth, columnsHeight, quoteLines, height,
+          fits: height <= artTextArea.bottom - artTextArea.top && leftMaxWidth >= artTextArea.width * 0.4,
+        };
+      };
+
+      // Largest font that fits wins; at that size, pick the most balanced split.
+      let layout = null;
+      for (let size = 46; size >= 24 && !layout; size -= 1) {
+        for (let moved = 0; moved < Math.max(1, facts.length); moved += 1) {
+          const candidate = buildLayout(size, moved);
+          if (candidate.fits && (!layout || candidate.columnsHeight < layout.columnsHeight)) layout = candidate;
+        }
+      }
+      layout ??= buildLayout(24, 0);
+
+      ctx.save();
+      let nameSize = 140;
+      ctx.font = `400 ${nameSize}px "Sniglet", system-ui`;
+      while (nameSize > 60 && ctx.measureText(draft.name.trim()).width > 880) {
+        nameSize -= 2;
+        ctx.font = `400 ${nameSize}px "Sniglet", system-ui`;
+      }
       ctx.textAlign = 'center';
+      ctx.textBaseline = 'alphabetic';
+      ctx.shadowColor = 'rgba(0, 38, 36, 0.6)';
+      ctx.shadowBlur = 18;
+      ctx.shadowOffsetY = 4;
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = Math.round(nameSize * 0.08);
+      ctx.strokeStyle = '#1f6f6a';
+      ctx.strokeText(draft.name.trim(), artworkWidth / 2, artNameBaseline, 880);
+      ctx.shadowColor = 'transparent';
       ctx.fillStyle = '#fff3dc';
-      ctx.font = `400 ${nameFontSize}px "Sniglet", system-ui`;
-      while (nameFontSize > 48 && ctx.measureText(draft.name.trim()).width > 1300) {
-        nameFontSize -= 2;
-        ctx.font = `400 ${nameFontSize}px "Sniglet", system-ui`;
-      }
-      ctx.fillText(draft.name.trim(), 847, 2373, 1300);
+      ctx.fillText(draft.name.trim(), artworkWidth / 2, artNameBaseline, 880);
 
-      ctx.textAlign = 'center';
-      ctx.fillStyle = '#fff8e9';
-      ctx.font = `500 ${detailsFontSize}px "Gabarito", sans-serif`;
-      let detailsBaseline = 2490 - overflow;
-      const drawDetailLines = (lines) => {
-        if (!lines.length) return;
-        lines.forEach((line) => {
-          ctx.fillText(line, 847, detailsBaseline, detailsWidth);
-          detailsBaseline += lineHeight;
+      const drawLine = (line, x, baseline, maxWidth) => {
+        const squeeze = Math.min(1, maxWidth / line.width);
+        line.words.forEach((item) => {
+          ctx.font = detailFont(item.bold, layout.size);
+          ctx.fillStyle = item.accent ? '#ffd8a3' : '#fffaf0';
+          ctx.fillText(item.word, x, baseline, item.width * squeeze);
+          x += (item.width + line.space) * squeeze;
         });
-        detailsBaseline += groupSpacing;
       };
-      drawDetailLines(metadataLines);
-      drawDetailLines(vaccineLines);
-      drawDetailLines(compatibilityLines);
-      if (personalityInformation) {
-        ctx.fillText(personalityInformation, 847, detailsBaseline, detailsWidth);
-        detailsBaseline += lineHeight + groupSpacing;
-      }
-      drawDetailLines(descriptionLines);
+      const baselineFor = (lineTop) => lineTop + layout.lineHeight / 2 + layout.size * 0.35;
 
-      ctx.fillStyle = '#ffffff';
+      ctx.shadowColor = 'rgba(0, 45, 43, 0.35)';
+      ctx.shadowBlur = 8;
+      ctx.shadowOffsetY = 2;
+      ctx.textAlign = 'left';
+      const availableHeight = artTextArea.bottom - artTextArea.top;
+      // Leftover space goes mostly below the text so it stays close to the name.
+      let top = artTextArea.top + Math.max(0, (availableHeight - layout.height) * 0.2);
+      const blockWidth = layout.leftWidth + layout.columnGap + (layout.twoColumns ? layout.rightWidth : 0);
+      const blockLeft = artworkWidth / 2 - blockWidth / 2;
+      const drawGroups = (groups, x, startY, maxWidth, centered) => {
+        let y = startY;
+        groups.forEach((lines) => {
+          lines.forEach((line) => {
+            drawLine(line, centered ? artworkWidth / 2 - line.width / 2 : x, baselineFor(y), maxWidth);
+            y += layout.lineHeight;
+          });
+          y += layout.factGap;
+        });
+      };
+
+      // Column 1: facts. When they are alone they are centered line by line.
+      drawGroups(layout.leftLines, blockLeft, top, layout.leftWidth || artTextArea.width, !layout.twoColumns);
+
+      // Column 2: bulleted traits, then any facts that flowed over. Traits alone are centered.
+      const rightLeft = layout.twoColumns ? blockLeft + layout.leftWidth + layout.columnGap : artworkWidth / 2 - layout.rightWidth / 2;
+      ctx.font = detailFont(false, layout.size);
+      traits.forEach((item, index) => {
+        const baseline = baselineFor(top + index * layout.lineHeight);
+        ctx.fillStyle = '#ffd8a3';
+        ctx.fillText('•', rightLeft, baseline);
+        ctx.fillStyle = '#fffaf0';
+        ctx.fillText(item, rightLeft + layout.bulletIndent, baseline);
+      });
+      const overflowTop = top + traits.length * layout.lineHeight + (traits.length ? layout.factGap : 0);
+      drawGroups(layout.rightLines, rightLeft, overflowTop, layout.rightWidth, false);
+
+      // Description, centered across the full width.
+      let cursorY = top + layout.columnsHeight + (layout.columnsHeight ? layout.sectionGap : 0);
+      layout.quoteLines.forEach((line) => {
+        drawLine(line, artworkWidth / 2 - Math.min(line.width, artTextArea.quoteWidth) / 2, baselineFor(cursorY), artTextArea.quoteWidth);
+        cursorY += layout.lineHeight;
+      });
+      ctx.restore();
+
       const responsibleContact = [
         this.capitalizeWords(draft.responsibleName),
         draft.phone.trim(),
@@ -651,7 +919,16 @@ export const withAdoption = (Base) => class extends Base {
         cityWithState,
       ].filter(Boolean).join(' - ');
       const contact = [responsibleContact, locationContact].filter(Boolean).join('  •  ');
-      drawFitLine(contact, 2950, 58, 18);
+      let contactSize = 32;
+      ctx.font = `600 ${contactSize}px "Outfit", sans-serif`;
+      while (contactSize > 18 && ctx.measureText(contact).width > 1010) {
+        contactSize -= 1;
+        ctx.font = `600 ${contactSize}px "Outfit", sans-serif`;
+      }
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#1f5f5b';
+      ctx.fillText(contact, artworkWidth / 2, artFooterBaseline, 1010);
       this.adoptionPreviewUrl = canvas.toDataURL('image/jpeg', 0.92);
       await this.updateComplete;
       this.renderRoot.querySelector('.adoption-preview')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -738,18 +1015,19 @@ export const withAdoption = (Base) => class extends Base {
     const batch = writeBatch(db);
     batch.set(doc(db, 'animals', animalId), {
       ownerId: this.currentUser.uid, name, species: draft.species, sex: draft.sex, size: draft.size, age: draft.ageUnknown ? 'Não sei' : draft.age.trim(), ageUnit: draft.ageUnknown ? '' : draft.ageUnit,
-      photos, characteristics: draft.characteristics, description: draft.description.trim(), isNeutered: draft.isNeutered || '',
+      photos, characteristics: draft.characteristics, description: draft.description.trim(), isNeutered: draft.isNeutered || '', careTreatments: draft.careTreatments,
       vaccinations: draft.vaccinations, vaccinationOther: draft.vaccinationOther.trim(),
-      getsAlongWithAnimals: draft.getsAlongWithAnimals || '', getsAlongWithChildren: draft.getsAlongWithChildren || '',
+      preExistingDiseases: draft.preExistingDiseases, preExistingDiseaseOther: draft.preExistingDiseaseOther.trim(), diseaseResults: draft.diseaseResults,
+      getsAlongWith: draft.getsAlongWith,
       neighborhood: draft.neighborhood.trim(), state: draft.state, city: draft.city.trim(), responsibleName: draft.responsibleName.trim(), phone, createdAt, updatedAt: serverTimestamp(),
     }, { merge: true });
     batch.set(doc(db, 'adoption_listings', listingId), {
       animalId, ownerId: this.currentUser.uid, isPublished: true, publicationConsent: true,
       publicationConsentAt: existingListing?.data().publicationConsentAt || serverTimestamp(), status: 'available', photo: publicPhoto, photos,
       name, species: draft.species, sex: draft.sex, size: draft.size, age: draft.ageUnknown ? 'Não sei' : draft.age.trim(), ageUnit: draft.ageUnknown ? '' : draft.ageUnit, characteristics: draft.characteristics,
-      description: draft.description.trim(), isNeutered: draft.isNeutered || '', vaccinations: draft.vaccinations, vaccinationOther: draft.vaccinationOther.trim(),
-      getsAlongWithAnimals: draft.getsAlongWithAnimals || '',
-      getsAlongWithChildren: draft.getsAlongWithChildren || '', neighborhood: draft.neighborhood.trim(), state: draft.state, city: draft.city.trim(),
+      description: draft.description.trim(), isNeutered: draft.isNeutered || '', careTreatments: draft.careTreatments, vaccinations: draft.vaccinations, vaccinationOther: draft.vaccinationOther.trim(),
+      preExistingDiseases: draft.preExistingDiseases, preExistingDiseaseOther: draft.preExistingDiseaseOther.trim(), diseaseResults: draft.diseaseResults,
+      getsAlongWith: draft.getsAlongWith, neighborhood: draft.neighborhood.trim(), state: draft.state, city: draft.city.trim(),
       responsibleName: draft.responsibleName.trim(), phone,
       createdAt, updatedAt: serverTimestamp(),
     }, { merge: true });

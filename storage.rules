@@ -1,12 +1,31 @@
 rules_version = '2';
 service firebase.storage {
   match /b/{bucket}/o {
+    function isImageUpload() {
+      return request.resource.size < 10 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*');
+    }
+
+    function isRealUser() {
+      return request.auth != null
+        && request.auth.token.firebase.sign_in_provider != 'anonymous';
+    }
+
     match /adoption/{userId}/{fileName} {
       allow read: if true;
-      allow write: if request.auth != null
+      allow write: if isRealUser()
         && request.auth.uid == userId
-        && request.resource.size < 10 * 1024 * 1024
-        && request.resource.contentType.matches('image/.*');
+        && isImageUpload();
+    }
+
+    // Uploads land in the sender's folder; the function moves them to */public/ and serves
+    // them through download-token URLs, so clients never read these paths directly.
+    match /lost/{userId}/{fileName} {
+      allow create: if isRealUser() && request.auth.uid == userId && isImageUpload();
+    }
+
+    match /found/{userId}/{fileName} {
+      allow create: if request.auth != null && request.auth.uid == userId && isImageUpload();
     }
   }
 }

@@ -5,7 +5,6 @@ import {
   db,
   deleteDoc,
   doc,
-  getDocs,
   serverTimestamp,
 } from '../../services/firebase.js';
 
@@ -16,18 +15,6 @@ export const withPets = (Base) => class extends Base {
       return;
     }
     this.petError = '';
-    this.petFormMode = 'profile';
-    this.petDraft = this.emptyPetDraft();
-    this.renderRoot?.querySelector('#pet-dialog')?.showModal();
-  }
-
-  openLostPetForm() {
-    if (!this.currentUser) {
-      this.openAuth('login');
-      return;
-    }
-    this.petError = '';
-    this.petFormMode = 'lost';
     this.petDraft = this.emptyPetDraft();
     this.renderRoot?.querySelector('#pet-dialog')?.showModal();
   }
@@ -92,19 +79,10 @@ export const withPets = (Base) => class extends Base {
         photoUrl: this.petDraft.photoUrl || '',
         createdAt: serverTimestamp(),
       };
-      if (this.petFormMode === 'lost') {
-        await addDoc(collection(db, 'lostReports'), {
-          ...petData,
-          reporterId: this.currentUser.uid,
-          status: 'active',
-        });
-        await this.findMatchesForLostPet(petData);
-      } else {
-        await addDoc(collection(db, 'users', this.currentUser.uid, 'pets'), {
-          ...petData,
-          ownerId: this.currentUser.uid,
-        });
-      }
+      await addDoc(collection(db, 'users', this.currentUser.uid, 'pets'), {
+        ...petData,
+        ownerId: this.currentUser.uid,
+      });
       form.reset();
       this.closePetForm();
     } catch (error) {
@@ -115,18 +93,13 @@ export const withPets = (Base) => class extends Base {
     }
   }
 
-  async findMatchesForLostPet(source) {
-    const snapshot = await getDocs(collection(db, 'foundPets'));
-    this.matches = snapshot.docs
-      .map((match) => ({ id: match.id, ...match.data() }))
-      .map((match) => ({ ...match, score: this.matchScore(source, match) }))
-      .filter((match) => match.score >= 35)
-      .sort((a, b) => b.score - a.score)
-      .slice(0, 12);
-    this.matchSearchMessage = this.matches.length
-      ? `${this.matches.length} possível(is) match(es) encontrado(s) entre os pets encontrados.`
-      : 'Pet perdido cadastrado. Ainda não encontramos um registro compatível em pets encontrados.';
-    this.renderRoot?.querySelector('#matches')?.scrollIntoView({ behavior: 'smooth' });
+  fileToBase64(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.readAsDataURL(file);
+      reader.onload = () => resolve(reader.result.split(',')[1]);
+      reader.onerror = reject;
+    });
   }
 
   async removePet(petId) {

@@ -1,0 +1,24 @@
+{
+  "name": "cademeupet-functions",
+  "private": true,
+  "type": "module",
+  "main": "src/index.js",
+  "engines": {
+    "node": "22"
+  },
+  "scripts": {
+    "test": "vitest run --exclude test/rules.test.js --exclude test/callables.test.js",
+    "test:emulator": "firebase emulators:exec --only auth,firestore,storage \"vitest run\""
+  },
+  "dependencies": {
+    "@google/genai": "^3.6.1",
+    "firebase-admin": "^14.5.1",
+    "firebase-functions": "^7.4.0",
+    "google-auth-library": "^11.3.4"
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "^5.0.2",
+    "firebase": "^12.19.0",
+    "vitest": "^5.1.1"
+  }
+}

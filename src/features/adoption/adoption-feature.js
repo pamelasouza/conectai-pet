@@ -140,7 +140,7 @@ export const withAdoption = (Base) => class extends Base {
         this.adoptionDraft = {
           ...this.emptyAdoptionDraft(),
           ...session.draft,
-          publish: 'no',
+          publishToGallery: session.draft.publishToGallery === true,
           size: session.draft.species === 'Cachorro' ? session.draft.size || '' : '',
           careTreatments: Array.isArray(session.draft.careTreatments) ? session.draft.careTreatments : [],
           vaccinations: Array.isArray(session.draft.vaccinations) ? session.draft.vaccinations : [],
@@ -242,7 +242,7 @@ export const withAdoption = (Base) => class extends Base {
       name: '', species: '', sex: '', size: '', age: '', ageUnknown: false, ageUnit: 'anos', isNeutered: '', careTreatments: [], vaccinations: [], vaccinationOther: '',
       preExistingDiseases: [], preExistingDiseaseOther: '', diseaseResults: {},
       characteristics: [], description: '', getsAlongWith: [],
-      neighborhood: '', state: '', city: '', responsibleName: '', phone: '', publish: 'no',
+      neighborhood: '', state: '', city: '', responsibleName: '', phone: '', publishToGallery: false,
       ...this.defaultAdoptionPhotoAdjustment(),
     };
   }
@@ -277,6 +277,13 @@ export const withAdoption = (Base) => class extends Base {
         .filter(([item]) => availableDiseases.includes(item)));
     }
     this.adoptionDraft = nextDraft;
+  }
+
+  toggleAdoptionGalleryPublication(event) {
+    this.adoptionDraft = {
+      ...this.adoptionDraft,
+      publishToGallery: event.target.checked,
+    };
   }
 
   toggleAgeUnknown(event) {
@@ -376,7 +383,6 @@ export const withAdoption = (Base) => class extends Base {
         city,
         responsibleName: 'Pessoa Teste',
         phone: this.maskPhone('11988887777'),
-        publish: 'no',
       };
       this.adoptionStateSearch = 'São Paulo';
       this.adoptionPhotos = [{ file: photoFile, url: URL.createObjectURL(photoFile) }];
@@ -523,10 +529,12 @@ export const withAdoption = (Base) => class extends Base {
     this.adoptionPhotos = this.adoptionPhotos.filter((_, itemIndex) => itemIndex !== index);
     this.adoptionDraft = { ...this.adoptionDraft, ...this.defaultAdoptionPhotoAdjustment() };
     this.adoptionPreviewUrl = '';
+    this._adoptionGalleryPublishPending = false;
   }
 
   restartAdoptionForm(event) {
     if (!this.beginFreshAdoptionSession()) return;
+    this._adoptionGalleryPublishPending = false;
     event.currentTarget.form?.reset();
     for (const photo of this.adoptionPhotos) {
       if (photo.url) URL.revokeObjectURL(photo.url);
@@ -541,6 +549,9 @@ export const withAdoption = (Base) => class extends Base {
     this.adoptionError = '';
     this.adoptionPreviewUrl = '';
     this.adoptionShareMessage = '';
+    this.adoptionGalleryError = '';
+    this.adoptionGalleryMessage = '';
+    this.adoptionGalleryLoading = false;
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
@@ -662,7 +673,10 @@ export const withAdoption = (Base) => class extends Base {
 
   async generateAdoptionArt() {
     const draft = this.adoptionDraft;
+    this._adoptionGalleryPublishPending = false;
     this.adoptionPreviewUrl = '';
+    this.adoptionGalleryError = '';
+    this.adoptionGalleryMessage = '';
     if (draft.description.length > 70) {
       this.adoptionError = 'A descrição complementar pode ter no máximo 70 caracteres.';
       return;
@@ -932,6 +946,7 @@ export const withAdoption = (Base) => class extends Base {
       this.adoptionPreviewUrl = canvas.toDataURL('image/jpeg', 0.92);
       await this.updateComplete;
       this.renderRoot.querySelector('.adoption-preview')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      if (draft.publishToGallery) await this.publishAdoptionToGallery();
     } catch (error) {
       console.error(error);
       this.adoptionError = 'Não foi possível gerar a arte. Tente novamente.';
@@ -975,16 +990,53 @@ export const withAdoption = (Base) => class extends Base {
     }
   }
 
+  async publishAdoptionToGallery() {
+    if (!this.adoptionPreviewUrl || this.adoptionGalleryLoading) return;
+    if (!this.currentUser) {
+      this._adoptionGalleryPublishPending = true;
+      this.adoptionGalleryError = '';
+      this.adoptionGalleryMessage = 'Entre ou crie uma conta; a arte será adicionada após o login.';
+      this.openAuth('login');
+      return;
+    }
+
+    this._adoptionGalleryPublishPending = false;
+    this.adoptionGalleryLoading = true;
+    this.adoptionGalleryError = '';
+    this.adoptionGalleryMessage = '';
+    try {
+      await this.saveAdoptionListing();
+      this.adoptionGalleryMessage = 'Arte adicionada à galeria Para adoção.';
+    } catch (error) {
+      console.error('Não foi possível publicar a arte na galeria:', error);
+      this.adoptionGalleryError = 'Não foi possível adicionar a arte à galeria. Tente novamente.';
+    } finally {
+      this.adoptionGalleryLoading = false;
+    }
+  }
+
+  async publishPendingAdoptionToGallery() {
+    if (!this._adoptionGalleryPublishPending || !this.currentUser) return;
+    await this.publishAdoptionToGallery();
+  }
+
+  cancelPendingAdoptionGalleryPublish() {
+    if (!this._adoptionGalleryPublishPending) return;
+    this._adoptionGalleryPublishPending = false;
+    this.adoptionGalleryMessage = '';
+  }
+
   async saveAdoptionListing() {
-    if (this.adoptionDraft.publish !== 'yes') return;
-    if (!this.currentUser) { this.openAuth('login'); return false; }
+    const user = this.currentUser;
+    if (!user) throw new Error('É necessário entrar para publicar na galeria.');
 
     const draft = this.adoptionDraft;
     const name = draft.name.trim();
     const phone = draft.phone.trim();
+    const listingAge = draft.ageUnknown || !/^\d{1,2}$/.test(draft.age.trim()) ? '' : draft.age.trim();
     const matchingListings = await getDocs(query(
       collection(db, 'adoption_listings'),
-      where('ownerId', '==', this.currentUser.uid),
+      where('ownerId', '==', user.uid),
       where('isPublished', '==', true),
       where('status', '==', 'available'),
     ));
@@ -995,26 +1047,26 @@ export const withAdoption = (Base) => class extends Base {
     });
     const existingListing = matches
       .sort((left, right) => (right.data().updatedAt?.toMillis?.() || 0) - (left.data().updatedAt?.toMillis?.() || 0))[0];
-    const listingId = existingListing?.id || await createListingId(this.currentUser.uid, name, phone);
+    const listingId = existingListing?.id || await createListingId(user.uid, name, phone);
 
     const photos = [];
     for (let index = 0; index < this.adoptionPhotos.length; index++) {
       const optimized = await this.optimizeImage(this.adoptionPhotos[index].file);
-      const path = `adoption/${this.currentUser.uid}/${Date.now()}-${index}.jpg`;
+      const path = `adoption/${user.uid}/${Date.now()}-${index}.jpg`;
       await uploadBytes(ref(storage, path), optimized, { contentType: 'image/jpeg' });
       photos.push(await getDownloadURL(ref(storage, path)));
     }
     const generatedArtResponse = await fetch(this.adoptionPreviewUrl);
     if (!generatedArtResponse.ok) throw new Error('Não foi possível preparar a arte para a galeria.');
     const generatedArt = await generatedArtResponse.blob();
-    const generatedArtPath = `adoption/${this.currentUser.uid}/${listingId}-art.jpg`;
+    const generatedArtPath = `adoption/${user.uid}/${listingId}-art.jpg`;
     await uploadBytes(ref(storage, generatedArtPath), generatedArt, { contentType: generatedArt.type || 'image/jpeg' });
     const publicPhoto = await getDownloadURL(ref(storage, generatedArtPath));
     const createdAt = existingListing?.data().createdAt || serverTimestamp();
     const animalId = existingListing?.data().animalId || listingId;
     const batch = writeBatch(db);
     batch.set(doc(db, 'animals', animalId), {
-      ownerId: this.currentUser.uid, name, species: draft.species, sex: draft.sex, size: draft.size, age: draft.ageUnknown ? 'Não sei' : draft.age.trim(), ageUnit: draft.ageUnknown ? '' : draft.ageUnit,
+      ownerId: user.uid, name, species: draft.species, sex: draft.sex, size: draft.size, age: listingAge, ageUnit: draft.ageUnit,
       photos, characteristics: draft.characteristics, description: draft.description.trim(), isNeutered: draft.isNeutered || '', careTreatments: draft.careTreatments,
       vaccinations: draft.vaccinations, vaccinationOther: draft.vaccinationOther.trim(),
       preExistingDiseases: draft.preExistingDiseases, preExistingDiseaseOther: draft.preExistingDiseaseOther.trim(), diseaseResults: draft.diseaseResults,
@@ -1022,9 +1074,9 @@ export const withAdoption = (Base) => class extends Base {
       neighborhood: draft.neighborhood.trim(), state: draft.state, city: draft.city.trim(), responsibleName: draft.responsibleName.trim(), phone, createdAt, updatedAt: serverTimestamp(),
     }, { merge: true });
     batch.set(doc(db, 'adoption_listings', listingId), {
-      animalId, ownerId: this.currentUser.uid, isPublished: true, publicationConsent: true,
+      animalId, ownerId: user.uid, isPublished: true, publicationConsent: true,
       publicationConsentAt: existingListing?.data().publicationConsentAt || serverTimestamp(), status: 'available', photo: publicPhoto, photos,
-      name, species: draft.species, sex: draft.sex, size: draft.size, age: draft.ageUnknown ? 'Não sei' : draft.age.trim(), ageUnit: draft.ageUnknown ? '' : draft.ageUnit, characteristics: draft.characteristics,
+      name, species: draft.species, sex: draft.sex, size: draft.size, age: listingAge, ageUnit: draft.ageUnit, characteristics: draft.characteristics,
       description: draft.description.trim(), isNeutered: draft.isNeutered || '', careTreatments: draft.careTreatments, vaccinations: draft.vaccinations, vaccinationOther: draft.vaccinationOther.trim(),
       preExistingDiseases: draft.preExistingDiseases, preExistingDiseaseOther: draft.preExistingDiseaseOther.trim(), diseaseResults: draft.diseaseResults,
       getsAlongWith: draft.getsAlongWith, neighborhood: draft.neighborhood.trim(), state: draft.state, city: draft.city.trim(),
@@ -1039,12 +1091,17 @@ export const withAdoption = (Base) => class extends Base {
   }
 
   async loadAdoptionListings() {
+    this.adoptionListingsLoading = true;
+    this.adoptionListingsError = '';
     try {
       const snapshot = await getDocs(query(collection(db, 'adoption_listings'), where('isPublished', '==', true), where('status', '==', 'available')));
       this.adoptionListings = snapshot.docs.map((item) => ({ id: item.id, ...item.data() }));
     } catch (error) {
-      console.error(error);
+      console.error('Não foi possível carregar a galeria de adoção:', error);
       this.adoptionListings = [];
+      this.adoptionListingsError = 'Não foi possível carregar os animais agora. Tente novamente.';
+    } finally {
+      this.adoptionListingsLoading = false;
     }
   }
 };

@@ -40,7 +40,12 @@ class CadeMeuPetApp extends withLostFound(withAuth(withPets(withAdoption(LitElem
     adoptionError: { state: true },
     adoptionLoading: { state: true },
     adoptionShareMessage: { state: true },
+    adoptionGalleryLoading: { state: true },
+    adoptionGalleryError: { state: true },
+    adoptionGalleryMessage: { state: true },
     adoptionListings: { state: true },
+    adoptionListingsLoading: { state: true },
+    adoptionListingsError: { state: true },
   };
 
   constructor() {
@@ -71,7 +76,12 @@ class CadeMeuPetApp extends withLostFound(withAuth(withPets(withAdoption(LitElem
     this.adoptionError = '';
     this.adoptionLoading = false;
     this.adoptionShareMessage = '';
+    this.adoptionGalleryLoading = false;
+    this.adoptionGalleryError = '';
+    this.adoptionGalleryMessage = '';
     this.adoptionListings = [];
+    this.adoptionListingsLoading = this.currentPage === 'adoption-list';
+    this.adoptionListingsError = '';
     window.addEventListener('pagehide', (event) => {
       if (!event.persisted) this.releaseAdoptionSessionLock();
     });
@@ -86,6 +96,7 @@ class CadeMeuPetApp extends withLostFound(withAuth(withPets(withAdoption(LitElem
       // Anonymous sessions only send street sightings; for the rest of the app they are signed out.
       this.currentUser = user && !user.isAnonymous ? user : null;
       this.loadPageData();
+      if (this.currentUser) void this.publishPendingAdoptionToGallery();
       this.unsubscribePets?.();
       this.unsubscribePets = null;
       this.pets = [];
@@ -163,7 +174,7 @@ class CadeMeuPetApp extends withLostFound(withAuth(withPets(withAdoption(LitElem
           <nav id="primary-navigation" class=${this.mobileMenuOpen ? 'mobile-menu-open' : ''}>
             <!-- <button class="nav-link" @click=${this.openPetForm}>Meus pets</button> -->
             <button class=${`nav-link ${this.currentPage === 'adoption-form' ? 'active' : ''}`} @click=${() => this.navigate('adoption-form')}>Criar arte para adoção</button>
-            <span class="nav-span nav-coming-soon" aria-disabled="true">Para adoção</span>
+            <button class=${`nav-link ${this.currentPage === 'adoption-list' ? 'active' : ''}`} @click=${() => this.navigate('adoption-list')}>Para adoção</button>
             <button class=${`nav-link ${this.currentPage === 'lost-pet' ? 'active' : ''}`} @click=${() => this.navigate('lost-pet')}>Perdi meu animal</button>
             <span class="nav-span nav-coming-soon" aria-disabled="true">Lares temporários</span>
             ${this.currentUser
@@ -172,9 +183,9 @@ class CadeMeuPetApp extends withLostFound(withAuth(withPets(withAdoption(LitElem
           </nav>
         </header>
 
-        <dialog id="auth-dialog" class="auth-dialog">
+        <dialog id="auth-dialog" class="auth-dialog" @cancel=${this.cancelPendingAdoptionGalleryPublish}>
           <div class="auth-card">
-            <button class="auth-close" type="button" @click=${this.closeAuth} aria-label="Fechar">×</button>
+            <button class="auth-close" type="button" @click=${() => { this.cancelPendingAdoptionGalleryPublish(); this.closeAuth(); }} aria-label="Fechar">×</button>
             <span class="eyebrow">CONECTAI PET</span>
             <h2>${this.authMode === 'signup' ? 'Crie sua conta' : 'Bem-vindo de volta'}</h2>
             <p>${this.authMode === 'signup' ? 'Comece a conectar pets, pessoas e reencontros.' : 'Entre para acompanhar seus pets e ocorrências.'}</p>
@@ -234,7 +245,7 @@ class CadeMeuPetApp extends withLostFound(withAuth(withPets(withAdoption(LitElem
                 <img class="adoption-example" src=${adoptionExampleUrl} width="600" height="1067" alt="Exemplo de arte para adoção: foto da cadela Maya com nome, características, vacinas e contato" />
                 <!-- <button class="secondary adoption-test-button" type="button" @click=${this.fillAdoptionTestData} ?disabled=${this.adoptionTestDataLoading || !this._adoptionSessionReady}>${this.adoptionTestDataLoading ? 'Carregando dados de teste...' : 'Preencher dados de teste'}</button> -->
               </div>
-              <form class="adoption-form" ?inert=${!this._adoptionSessionReady} @submit=${async (event) => { event.preventDefault(); await this.generateAdoptionArt(); if (this.adoptionPreviewUrl && this.adoptionDraft.publish === 'yes') { try { await this.saveAdoptionListing(); } catch (error) { console.error(error); this.adoptionError = 'A arte foi gerada, mas não foi possível publicar no site.'; } } }}>
+              <form class="adoption-form" ?inert=${!this._adoptionSessionReady || this.adoptionLoading || this.adoptionGalleryLoading} @submit=${async (event) => { event.preventDefault(); await this.generateAdoptionArt(); }}>
                 <section class="adoption-section"><h2>1. Adicione a foto do pet</h2><p>Quanto mais bonita a foto for, mais rápida será a adoação!</p>
                   <div class="adoption-photo-grid">
                     ${this.adoptionPhotos[0]
@@ -274,18 +285,68 @@ class CadeMeuPetApp extends withLostFound(withAuth(withPets(withAdoption(LitElem
                   <div class="compatibility-field" role="group" aria-label="Com quem o animal se dá bem"><span class="vaccination-label">Se dá bem com:</span><div class="characteristics-grid">${['Cachorros', 'Gatos', 'Crianças'].map((item) => html`<button type="button" aria-pressed=${this.adoptionDraft.getsAlongWith.includes(item)} class=${this.adoptionDraft.getsAlongWith.includes(item) ? 'selected' : ''} @click=${() => this.toggleCompatibility(item)}>${item}</button>`)}</div></div>
                 </section>
                 <section class="adoption-section"><h2>5. Localização e contato</h2><div class="adoption-grid"><label>Nome do responsável* <span class="label-hint">(seu primeiro nome)</span><input required maxlength="15" autocomplete="given-name" .value=${this.adoptionDraft.responsibleName} @input=${(event) => this.updateAdoptionField('responsibleName', event)} /></label><label>Telefone *<input required type="tel" autocomplete="tel" maxlength="15" placeholder="(00) 00000-0000" inputmode="tel" .value=${this.adoptionDraft.phone} @input=${(event) => this.updateAdoptionField('phone', event)} /></label><label>Bairro *<input required maxlength="80" .value=${this.adoptionDraft.neighborhood} @input=${(event) => this.updateAdoptionField('neighborhood', event)} /></label>                <label>Estado *<input required list="adoption-states" autocomplete="address-level1" placeholder="Digite ou selecione o estado" .value=${this.adoptionStateSearch} @input=${this.updateAdoptionStateSearch} /><datalist id="adoption-states">${this.constructor.brazilStates.map(([, name]) => html`<option value=${name}></option>`)}</datalist></label><label>Cidade *<input required list="adoption-cities" autocomplete="address-level2" placeholder=${!this.adoptionDraft.state ? 'Selecione o estado primeiro' : this.adoptionCityLoading ? 'Carregando cidades...' : 'Digite ou selecione a cidade'} .value=${this.adoptionDraft.city} ?disabled=${!this.adoptionDraft.state || this.adoptionCityLoading || !!this.adoptionCityError} @input=${(event) => this.updateAdoptionField('city', event)} /><datalist id="adoption-cities">${this.adoptionCities.map((city) => html`<option value=${city.nome}></option>`)}</datalist>${this.adoptionCityError ? html`<small role="alert">${this.adoptionCityError}</small>` : ''}</label></div></section>
+                <div class="adoption-gallery-option">
+                  <label>
+                    <input type="checkbox" .checked=${this.adoptionDraft.publishToGallery} @change=${this.toggleAdoptionGalleryPublication} />
+                    <span><strong>Adicionar à galeria Para adoção</strong><small>Ao gerar a arte, ela será adicionada à galeria pública. Nome do responsável, telefone e localização também serão salvos e exibidos no anúncio, vinculados à sua conta. Se você não estiver conectado, pediremos login antes de publicar.</small></span>
+                  </label>
+                </div>
                 ${this.adoptionError ? html`<p class="adoption-error" role="alert">${this.adoptionError}</p>` : ''}
                 <div class="adoption-form-actions">
                   <button class="primary adoption-submit" type="submit" ?disabled=${this.adoptionLoading}>${this.adoptionLoading ? 'Gerando arte...' : 'Gerar arte de divulgação'}</button>
-                  <button class="adoption-restart" type="button" @click=${this.restartAdoptionForm} ?disabled=${this.adoptionLoading || this.adoptionTestDataLoading}>Recomeçar</button>
+                  <button class="adoption-restart" type="button" @click=${this.restartAdoptionForm} ?disabled=${this.adoptionLoading || this.adoptionTestDataLoading || this.adoptionGalleryLoading}>Recomeçar</button>
                 </div>
               </form>
-              ${this.adoptionPreviewUrl ? html`<section class="adoption-preview"><h2>Sua divulgação está pronta</h2><img src=${this.adoptionPreviewUrl} alt="Prévia da arte 1080 por 1920" /><p class="adoption-preview-message">Salve a imagem e compartilhe! Boa sorte ♡</p><div class="adoption-actions"><button class="primary" @click=${this.downloadAdoptionArt}>Baixar imagem</button><button class="secondary" @click=${this.shareAdoptionArt}>Compartilhe</button></div>${this.adoptionShareMessage ? html`<p class="adoption-share-status" role="status">${this.adoptionShareMessage}</p>` : ''}<button class="ghost-button adoption-new-art" type="button" @click=${this.restartAdoptionForm}>Criar nova arte</button></section>` : ''}
+              ${this.adoptionPreviewUrl ? html`<section class="adoption-preview"><h2>Sua divulgação está pronta</h2><img src=${this.adoptionPreviewUrl} alt="Prévia da arte 1080 por 1920" /><p class="adoption-preview-message">Salve a imagem e compartilhe! Boa sorte ♡</p><div class="adoption-actions"><button class="primary" @click=${this.downloadAdoptionArt}>Baixar imagem</button><button class="secondary" @click=${this.shareAdoptionArt}>Compartilhe</button></div>${this.adoptionShareMessage ? html`<p class="adoption-share-status" role="status">${this.adoptionShareMessage}</p>` : ''}<div class="adoption-gallery-publish"><p>Quer divulgar este animal na galeria pública “Para adoção”? A arte e os dados de contato e localização informados ficarão visíveis, vinculados à sua conta.</p><button class="primary" type="button" @click=${this.publishAdoptionToGallery} ?disabled=${this.adoptionGalleryLoading}>${this.adoptionGalleryLoading ? 'Adicionando à galeria...' : this.currentUser ? 'Adicionar à galeria Para adoção' : 'Entrar para adicionar à galeria'}</button>${this.adoptionGalleryMessage ? html`<p class="adoption-share-status" role="status">${this.adoptionGalleryMessage}</p>` : ''}${this.adoptionGalleryError ? html`<p class="adoption-error" role="alert">${this.adoptionGalleryError}</p>` : ''}</div><button class="ghost-button adoption-new-art" type="button" @click=${this.restartAdoptionForm} ?disabled=${this.adoptionGalleryLoading}>Criar nova arte</button></section>` : ''}
             </main>`
           : this.currentPage === 'my-lost' ? this.renderMyLostPage()
           : this.currentPage === 'my-matches' ? this.renderMyMatchesPage()
           : this.currentPage === 'adoption-list'
-            ? html`<main class="adoption-list-page"><button class="adoption-back" @click=${() => location.hash = ''}>← Voltar ao início</button><div class="adoption-heading"><span class="eyebrow">ADOTAR</span><h1>Animais para adoção</h1><p>Conheça animais publicados, entre em contato!</p></div><div class="adoption-list-grid">${this.adoptionListings.length ? this.adoptionListings.map((animal) => html`<article class="adoption-animal-card"><img src=${animal.photo || logoUrl} alt=${animal.name} /><h2>${animal.name}</h2>${animal.sex ? html`<p>${animal.sex}</p>` : ''}${animal.size ? html`<p>Porte: ${animal.size}</p>` : ''}${animal.age ? html`<p>${animal.age}</p>` : ''}${animal.preExistingDiseases?.some((disease) => disease !== 'Nenhuma') ? html`<p>Saúde: ${animal.preExistingDiseases.filter((disease) => disease !== 'Nenhuma').map((disease) => disease === 'Outra' && animal.preExistingDiseaseOther ? `${disease}: ${animal.preExistingDiseaseOther}` : disease).join(' • ')}</p>` : ''}${animal.getsAlongWith?.length ? html`<p>Se dá bem com: ${animal.getsAlongWith.join(', ').toLocaleLowerCase('pt-BR')}</p>` : ''}<p>${animal.characteristics?.map((item) => genderedCharacteristic(item, animal.sex)).join(' • ')}</p><p>${animal.neighborhood} • ${animal.city}</p>${animal.phone ? html`<p><a href=${`tel:${animal.phone.replace(/[^0-9+]/g, '')}`}>${animal.phone}</a></p>` : ''}</article>`) : html`<p class="empty-pets">Nenhum animal publicado disponível no momento.</p>`}</div></main>`
+            ? html`<main class="adoption-list-page">
+              <button class="adoption-back" type="button" @click=${() => location.hash = ''}>← Voltar ao início</button>
+              <section class="adoption-list-intro">
+                <div>
+                  <span class="eyebrow">GALERIA DE ADOÇÃO</span>
+                  <h1>Encontre seu novo melhor amigo</h1>
+                  <p>Conheça os animais disponíveis e fale diretamente com quem está cuidando deles.</p>
+                </div>
+                <button class="primary" type="button" @click=${() => this.navigate('adoption-form')}>Divulgar um animal</button>
+              </section>
+              <section class="adoption-gallery" aria-labelledby="adoption-gallery-title">
+                <div class="adoption-gallery-toolbar">
+                  <div>
+                    <h2 id="adoption-gallery-title">Pets procurando uma família</h2>
+                    ${!this.adoptionListingsLoading && !this.adoptionListingsError ? html`<p>${this.adoptionListings.length} ${this.adoptionListings.length === 1 ? 'animal disponível' : 'animais disponíveis'}</p>` : ''}
+                  </div>
+                </div>
+                ${this.adoptionListingsLoading
+                  ? html`<div class="adoption-gallery-state" role="status"><span class="adoption-gallery-spinner" aria-hidden="true"></span><p>Carregando animais...</p></div>`
+                  : this.adoptionListingsError
+                    ? html`<div class="adoption-gallery-state" role="alert"><h3>Não foi possível carregar a galeria</h3><p>${this.adoptionListingsError}</p><button class="secondary" type="button" @click=${() => this.loadAdoptionListings()}>Tentar novamente</button></div>`
+                    : this.adoptionListings.length
+                      ? html`<div class="adoption-list-grid">
+                        ${this.adoptionListings.map((animal) => html`<article class="adoption-animal-card">
+                          <img src=${animal.photo || logoUrl} alt=${`Arte de divulgação de ${animal.name}`} loading="lazy" />
+                          <div class="adoption-animal-info">
+                            <div class="adoption-animal-card-heading">
+                              <div><h3>${animal.name}</h3><p>${animal.species || 'Pet'}${animal.sex ? ` · ${animal.sex}` : ''}</p></div>
+                              ${animal.size ? html`<span class="adoption-animal-size">${animal.size}</span>` : ''}
+                            </div>
+                            ${animal.description ? html`<p class="adoption-animal-description">${animal.description}</p>` : ''}
+                            <p class="adoption-animal-location">${[animal.neighborhood, animal.city, animal.state].filter(Boolean).join(' · ')}</p>
+                            ${animal.characteristics?.length ? html`<ul class="adoption-animal-tags">${animal.characteristics.map((item) => html`<li>${genderedCharacteristic(item, animal.sex)}</li>`)}</ul>` : ''}
+                            ${animal.phone ? html`<a class="adoption-contact-link" href=${`tel:${animal.phone.replace(/[^0-9+]/g, '')}`}>Entrar em contato <span aria-hidden="true">→</span></a>` : ''}
+                          </div>
+                        </article>`)}
+                      </div>`
+                      : html`<div class="adoption-gallery-state adoption-gallery-empty">
+                        <span class="adoption-gallery-empty-icon" aria-hidden="true">♡</span>
+                        <h3>Em breve, novos pets por aqui</h3>
+                        <p>A galeria ainda não tem animais publicados. Enquanto isso, você pode criar uma arte e divulgar um pet que precisa de um lar.</p>
+                        <button class="primary" type="button" @click=${() => this.navigate('adoption-form')}>Criar arte para adoção</button>
+                      </div>`}
+              </section>
+            </main>`
           : html`<section class="hero">
           <div>
             <div class="badge">TECNOLOGIA PARA O BEM</div>

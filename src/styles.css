@@ -443,6 +443,12 @@ h1 {
 .vaccination-options + label { margin-top: 14px; }
 .publish-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .publish-options label { min-height: 64px; display: flex !important; grid-template-columns: none; align-items: center; gap: 10px !important; padding: 14px; border: 1px solid var(--line); border-radius: 14px; cursor: pointer; }
+.adoption-gallery-option { padding: 16px 18px; border: 1px solid var(--line); border-radius: 16px; background: rgba(89,208,210,.045); }
+.adoption-gallery-option label { display: flex; align-items: flex-start; gap: 12px; cursor: pointer; }
+.adoption-gallery-option input[type="checkbox"] { width: 18px; height: 18px; min-height: 18px; flex: 0 0 auto; margin: 2px 0 0; accent-color: var(--teal); }
+.adoption-gallery-option label span { display: grid; gap: 6px; }
+.adoption-gallery-option strong { color: var(--paper); font-size: 14px; }
+.adoption-gallery-option small { color: var(--muted); font-size: 12px; font-weight: 400; line-height: 1.55; }
 .adoption-form-actions { 
   display: flex; flex-direction: row-reverse; align-items: center; justify-content: space-between; gap: 16px; }
 .adoption-form-actions .adoption-submit { width: auto; }
@@ -468,19 +474,49 @@ h1 {
 .adoption-share-help, .adoption-share-status { margin: 10px 0 0; color: var(--muted); font-size: 13px; }
 .adoption-share-status { color: var(--teal); }
 .adoption-actions { display: flex; justify-content: center; gap: 12px; margin-top: 20px; }
+.adoption-gallery-publish { max-width: 520px; margin: 24px auto 0; padding: 18px; border: 1px solid var(--line); border-radius: 16px; text-align: left; background: rgba(255,255,255,.035); }
+.adoption-gallery-publish p { margin: 0 0 14px; color: var(--muted); font-size: 13px; line-height: 1.55; }
+.adoption-gallery-publish button { width: 100%; }
 .adoption-new-art { margin-top: 26px; }
 .adoption-preview .adoption-new-art { width: auto; }
-.adoption-list-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
-.adoption-animal-card { overflow: hidden; border: 1px solid var(--line); border-radius: 20px; background: rgba(255,255,255,.05); }
-.adoption-animal-card img { width: 100%; height: 260px; object-fit: cover; background: #12343b; }
-.adoption-animal-card h2, .adoption-animal-card p { margin-left: 18px; margin-right: 18px; }
-.adoption-animal-card h2 { margin-top: 16px; }
-.adoption-animal-card p { color: var(--muted); }
+.adoption-list-page:not(.lf-page) { width: min(1120px, 100%); }
+.adoption-list-intro { display: flex; align-items: flex-end; justify-content: space-between; gap: 32px; margin: 34px 0 54px; }
+.adoption-list-intro > div { max-width: 760px; }
+.adoption-list-intro h1 { margin: 12px 0 14px; color: var(--white); font-size: clamp(40px, 6vw, 64px); letter-spacing: -.045em; line-height: 1.02; }
+.adoption-list-intro p { max-width: 600px; margin: 0; color: var(--muted); font-size: 17px; line-height: 1.6; }
+.adoption-list-intro .primary { flex: 0 0 auto; min-height: 48px; }
+.adoption-gallery-toolbar { display: flex; align-items: flex-end; justify-content: space-between; gap: 18px; margin-bottom: 22px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+.adoption-gallery-toolbar h2 { margin: 0; color: var(--white); font-size: 24px; }
+.adoption-gallery-toolbar p { margin: 6px 0 0; color: var(--muted); font-size: 13px; }
+.adoption-list-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
+.adoption-animal-card { display: grid; grid-template-columns: minmax(112px, 40%) minmax(0, 1fr); overflow: hidden; border: 1px solid var(--line); border-radius: 20px; background: rgba(255,255,255,.05); transition: border-color .2s ease, transform .2s ease; }
+.adoption-animal-card:hover { border-color: rgba(89,208,210,.55); transform: translateY(-3px); }
+.adoption-animal-card > img { display: block; width: 100%; height: 100%; min-height: 280px; object-fit: contain; background: rgba(3,15,19,.65); }
+.adoption-animal-info { display: flex; min-width: 0; flex-direction: column; align-items: flex-start; gap: 13px; padding: 18px 16px; }
+.adoption-animal-card-heading { display: flex; width: 100%; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.adoption-animal-card-heading h3 { margin: 0; color: var(--white); font-size: 20px; line-height: 1.15; overflow-wrap: anywhere; }
+.adoption-animal-card-heading p { margin: 6px 0 0; color: var(--muted); font-size: 12px; }
+.adoption-animal-size { flex: 0 0 auto; padding: 5px 8px; border: 1px solid var(--line); border-radius: 999px; color: var(--teal); font-size: 10px; }
+.adoption-animal-description { display: -webkit-box; margin: 0; overflow: hidden; color: var(--muted); font-size: 12px; line-height: 1.5; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.adoption-animal-location { margin: 0; color: var(--paper); font-size: 12px; line-height: 1.45; }
+.adoption-animal-tags { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.adoption-animal-tags li { padding: 5px 8px; border-radius: 999px; color: var(--teal); background: rgba(89,208,210,.1); font-size: 10px; }
+.adoption-contact-link { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 8px; margin-top: auto; padding-top: 10px; border-top: 1px solid var(--line); color: var(--teal); font-size: 12px; font-weight: 700; text-decoration: none; }
+.adoption-contact-link span { font-size: 18px; transition: transform .2s ease; }
+.adoption-contact-link:hover span { transform: translateX(3px); }
+.adoption-gallery-state { display: flex; min-height: 230px; flex-direction: column; align-items: center; justify-content: center; padding: 36px 24px; border: 1px dashed var(--line); border-radius: 22px; text-align: center; background: rgba(255,255,255,.025); }
+.adoption-gallery-state h3 { margin: 10px 0 0; color: var(--white); font-size: 22px; }
+.adoption-gallery-state p { max-width: 540px; margin: 10px 0 0; color: var(--muted); font-size: 14px; line-height: 1.6; }
+.adoption-gallery-state .primary, .adoption-gallery-state .secondary { margin-top: 20px; }
+.adoption-gallery-empty-icon { display: grid; width: 54px; height: 54px; place-items: center; border: 1px solid var(--line); border-radius: 50%; color: var(--teal); background: rgba(89,208,210,.08); font-size: 30px; }
+.adoption-gallery-spinner { width: 30px; height: 30px; border: 3px solid var(--line); border-top-color: var(--teal); border-radius: 50%; animation: adoption-gallery-spin .8s linear infinite; }
+@keyframes adoption-gallery-spin { to { transform: rotate(360deg); } }
 
 @media (max-width: 980px) {
   .adoption-health-grid { grid-template-columns: 1fr; }
   .vaccination-options { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .adoption-page, .adoption-list-page { width: 100%; padding-top: 32px; }
+  .adoption-list-intro { align-items: flex-start; flex-direction: column; gap: 20px; }
   .adoption-grid, .publish-options, .adoption-list-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .adoption-photo-grid { grid-template-columns: 1fr; }
   .adoption-section { padding: 20px; }
@@ -490,6 +526,15 @@ h1 {
 
 @media (max-width: 560px) {
   .adoption-page, .adoption-list-page { width: 100%; padding: 26px 0 64px; }
+  .adoption-list-intro { margin: 28px 0 38px; }
+  .adoption-list-intro h1 { font-size: clamp(36px, 10vw, 48px); }
+  .adoption-list-intro .primary { width: 100%; }
+  .adoption-gallery-toolbar h2 { font-size: 20px; }
+  .adoption-animal-card { grid-template-columns: minmax(104px, 38%) minmax(0, 1fr); }
+  .adoption-animal-card > img { min-height: 250px; }
+  .adoption-animal-info { gap: 10px; padding: 14px 12px; }
+  .adoption-animal-card-heading h3 { font-size: 18px; }
+  .adoption-gallery-state { padding: 28px 18px; }
   /* Flatten the text wrapper so the example art can sit between the title and the intro text. */
   .adoption-heading { grid-template-columns: 1fr; gap: 0; margin-bottom: 24px; }
   .adoption-heading-text { display: contents; }
